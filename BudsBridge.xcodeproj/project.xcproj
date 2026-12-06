@@ -10,8 +10,17 @@
       "Base",
     ],
   },
+  "packages": [
+    {
+      "kind": "remote",
+      "repository": "https://github.com/sparkle-project/Sparkle",
+      "version": {
+        "up-to-next-major-version": "2.10.1",
+      },
+    },
+  ],
   "files": [
-    { "kind": "folder", "path": "BudsBridge", "target-membership": [ "BudsBridge" ] },
+    { "kind": "folder", "path": "BudsBridge", "target-membership": [ "BudsBridge" ], "membership-exceptions": [ { "target": "BudsBridge", "exclusions": [ "Info.plist" ] } ] },
     {
       "kind": "group",
       "name": "Products",
@@ -31,6 +40,13 @@
         "frameworks",
         "resources",
       ],
+      "package-product-members": [
+        {
+          "package": "Sparkle",
+          "product-name": "Sparkle",
+          "build-phase": { "build-phase": "frameworks" },
+        },
+      ],
       "build-settings": {
         "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
         "CODE_SIGN_STYLE": "Automatic",
@@ -38,6 +54,7 @@
         "ENABLE_APP_SANDBOX": "NO",
         "ENABLE_PREVIEWS": "YES",
         "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_FILE": "BudsBridge/Info.plist",
         "INFOPLIST_KEY_CFBundleDisplayName": "BudsBridge",
         "INFOPLIST_KEY_LSUIElement": "YES",
         "INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription": "用于发现并控制蓝牙耳机的电量与降噪模式。",

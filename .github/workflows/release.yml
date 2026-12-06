@@ -56,7 +56,10 @@ jobs:
           TAG="v${VERSION}"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
-          echo "Resolved version=$VERSION tag=$TAG"
+          # Sparkle 用 CFBundleVersion 比较版本，必须单调递增；
+          # 直接使用 Actions 的运行编号，保证每次发布都比上一次大。
+          echo "BUILD_NUMBER=${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          echo "Resolved version=$VERSION tag=$TAG build=$GITHUB_RUN_NUMBER"
 
       - name: Select Xcode
         run: |
@@ -104,6 +107,8 @@ jobs:
             -configuration Release \
             -derivedDataPath build \
             CODE_SIGN_IDENTITY="-" \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             ONLY_ACTIVE_ARCH=NO \
             build
           APP="build/Build/Products/Release/BudsBridge.app"
@@ -119,6 +124,10 @@ jobs:
           codesign -dv --verbose=4 "$APP" 2>&1 | tee /tmp/sig.txt
           grep -Eq "Info.plist entries=[0-9]+" /tmp/sig.txt
           grep -Eq "Sealed Resources( version=[0-9]+)?" /tmp/sig.txt
+
+          # Sparkle 配置必须进入 Info.plist
+          /usr/libexec/PlistBuddy -c "Print :SUFeedURL" "$APP/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :SUPublicEDKey" "$APP/Contents/Info.plist"
 
       # ---- 打包 ----
       - name: Package (DMG + ZIP)
@@ -141,6 +150,43 @@ jobs:
           rm -rf "$STAGE"
 
           ls -lh dist/
+
+      # ---- 生成 Sparkle appcast ----
+      - name: Generate Sparkle appcast
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY }}
+          SPARKLE_VERSION: "2.10.1"
+        run: |
+          set -euo pipefail
+          if [ -z "${SPARKLE_PRIVATE_KEY:-}" ]; then
+            echo "::error::缺少仓库 Secret SPARKLE_EDDSA_PRIVATE_KEY（Sparkle EdDSA 私钥），无法签名更新。"
+            exit 1
+          fi
+
+          # Sparkle 官方命令行工具（generate_appcast 等）
+          curl -sSL --retry 3 -o /tmp/sparkle.tar.xz \
+            "https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VERSION}/Sparkle-${SPARKLE_VERSION}.tar.xz"
+          mkdir -p /tmp/sparkle
+          tar -xf /tmp/sparkle.tar.xz -C /tmp/sparkle
+
+          # generate_appcast 只处理一个更新包；这里只用 ZIP，
+          # DMG 仍随 Release 提供手动下载。
+          mkdir -p sparkle-feed
+          cp dist/*.zip sparkle-feed/
+
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | tr -d '[:space:]' > /tmp/sparkle_private_key
+          chmod 600 /tmp/sparkle_private_key
+
+          /tmp/sparkle/bin/generate_appcast \
+            --ed-key-file /tmp/sparkle_private_key \
+            --download-url-prefix "https://github.com/HonestLiu/BudsBridge/releases/download/${TAG}/" \
+            --link "https://github.com/HonestLiu/BudsBridge" \
+            -o dist/appcast.xml \
+            sparkle-feed
+
+          rm -f /tmp/sparkle_private_key
+          test -s dist/appcast.xml
+          cat dist/appcast.xml
 
       # ---- 发布到 GitHub Release ----
       - name: Create GitHub Release

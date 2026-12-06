@@ -69,6 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         statusBar = StatusBarController(model: model)
 
+        // 开始 Sparkle 的定时检查更新（SUFeedURL 指向 GitHub Releases）。
+        model.updater.start()
+
         if ProcessInfo.processInfo.environment["BUDSBRIDGE_VERBOSE"] == "1" {
             print("登录项状态：enabled=\(LoginItem.isEnabled) "
                   + "requiresApproval=\(LoginItem.requiresApproval) "

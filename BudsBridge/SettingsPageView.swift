@@ -178,19 +178,34 @@ struct SettingsPageView: View {
             HStack {
                 Text("项目主页")
                 Spacer()
-                Text("未设置")
-                    .foregroundStyle(.secondary)
+                Button("在 GitHub 打开") {
+                    NSWorkspace.shared.open(Self.projectURL)
+                }
+                .buttonStyle(.link)
             }
+
+            Toggle(
+                "自动检查更新",
+                isOn: Binding(
+                    get: { model.updater.automaticallyChecksForUpdates },
+                    set: { model.updater.setAutomaticallyChecksForUpdates($0) }
+                )
+            )
+            caption("默认每天检查一次；发现新版本后会提示下载与安装。")
 
             HStack {
                 Text("更新")
                 Spacer()
-                Button("检查更新") {}
-                    .disabled(true)
+                Button("检查更新…") {
+                    model.updater.checkForUpdates()
+                }
+                .disabled(!model.updater.canCheckForUpdates)
             }
-            caption("当前版本尚未配置更新源。")
+            caption("更新源：GitHub Releases（HonestLiu/BudsBridge）。")
         }
     }
+
+    private static let projectURL = URL(string: "https://github.com/HonestLiu/BudsBridge")!
 
     // MARK: - 组件
 

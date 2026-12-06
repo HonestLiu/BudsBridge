@@ -116,6 +116,9 @@ final class AppModel: ObservableObject {
     /// 它们的电量、连接状态与降噪控制。vivo 耳机同时走 GAIA 会话。
     let bluetooth = BluetoothDevicesModel()
 
+    /// Sparkle 自动更新。默认从 GitHub Releases 的 appcast 检查。
+    let updater = UpdaterModel()
+
     private var session: EarbudSession?
     private var refreshTimer: Timer?
     private var reconnectTimer: Timer?
@@ -129,6 +132,11 @@ final class AppModel: ObservableObject {
             .store(in: &cancellables)
 
         router.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+
+        updater.objectWillChange
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
