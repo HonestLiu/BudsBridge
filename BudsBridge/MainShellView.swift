@@ -13,9 +13,7 @@ struct MainShellView: View {
         } detail: {
             MainDetailView()
                 .environmentObject(model)
-                .background {
-                    LiquidBackground()
-                }
+                .background(Color(nsColor: .windowBackgroundColor))
         }
         .navigationSplitViewStyle(.balanced)
         .navigationTitle("BudsBridge")

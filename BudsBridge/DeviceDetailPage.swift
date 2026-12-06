@@ -608,8 +608,7 @@ private struct BatteryGaugeView: View {
         if metric.charging { return .green }
         guard let level = metric.level else { return .secondary }
         if level < 20 { return .red }
-        if level < 40 { return .orange }
-        return .accentColor
+        return .green
     }
 }
 

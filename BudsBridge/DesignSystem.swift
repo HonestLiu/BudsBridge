@@ -87,69 +87,6 @@ struct GlassGroup<Content: View>: View {
     }
 }
 
-// MARK: - 背景
-
-/// 主窗口内容区的柔性渐变背景，为玻璃卡片提供可折射的底色。
-struct LiquidBackground: View {
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        GeometryReader { proxy in
-            let size = proxy.size
-            let isDark = colorScheme == .dark
-            ZStack {
-                baseGradient
-
-                RadialGradient(
-                    colors: [Color.accentColor.opacity(isDark ? 0.40 : 0.24), .clear],
-                    center: UnitPoint(x: 0.06, y: 0.02),
-                    startRadius: 0,
-                    endRadius: max(size.width, size.height) * 0.75
-                )
-
-                RadialGradient(
-                    colors: [Color.cyan.opacity(isDark ? 0.22 : 0.14), .clear],
-                    center: UnitPoint(x: 1.02, y: 0.22),
-                    startRadius: 0,
-                    endRadius: max(size.width, size.height) * 0.60
-                )
-
-                RadialGradient(
-                    colors: [Color.purple.opacity(isDark ? 0.26 : 0.12), .clear],
-                    center: UnitPoint(x: 0.20, y: 1.0),
-                    startRadius: 0,
-                    endRadius: max(size.width, size.height) * 0.55
-                )
-            }
-            .clipped()
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-    }
-
-    private var baseGradient: LinearGradient {
-        if colorScheme == .dark {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.055, green: 0.065, blue: 0.10),
-                    Color(red: 0.02, green: 0.025, blue: 0.045),
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        } else {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.965, green: 0.975, blue: 1.0),
-                    Color(red: 0.915, green: 0.945, blue: 0.99),
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        }
-    }
-}
-
 // MARK: - 分段控制器
 
 /// 胶囊形玻璃分段控制器：玻璃轨道 + 带滑动动画的强调色选中块。
