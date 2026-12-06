@@ -1,0 +1,11 @@
+Status Trio
+Copyright 2026 lingyired
+Licensed under the Apache License, Version 2.0 (see LICENSES/Apache-2.0.txt).
+
+Code in this project that was derived from Status Trio (https://github.com/lingyired/status-trio)
+includes the Bluetooth device/battery readers, the CoreAudio listening-mode HAL, the
+HUAWEI / Redmi / OPPO vendor noise-control protocols, and the Bluetooth device action
+performer.
+
+The rest of the project is derived from VivoPods (https://github.com/RyuMako/vivopods-mac),
+GPL-3.0-only (see LICENSE).
