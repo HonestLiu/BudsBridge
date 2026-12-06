@@ -94,19 +94,31 @@ jobs:
       # ---- 编译 ----
       - name: Build (Release, universal)
         run: |
+          # 必须保持 ad-hoc 签名（CODE_SIGN_IDENTITY="-"）。TCC 的蓝牙权限按
+          # 代码签名身份记录：若用 CODE_SIGNING_ALLOWED=NO 关掉签名，产物只有
+          # 链接器的裸签名（Info.plist 未绑定），CoreBluetooth 会一直回报
+          # .unauthorized，即使已在系统设置里授权。
           xcodebuild \
             -project BudsBridge.xcodeproj \
             -scheme BudsBridge \
             -configuration Release \
             -derivedDataPath build \
             CODE_SIGN_IDENTITY="-" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
             ONLY_ACTIVE_ARCH=NO \
             build
           APP="build/Build/Products/Release/BudsBridge.app"
           test -d "$APP"
           lipo -info "$APP/Contents/MacOS/BudsBridge"
+
+      # ---- 校验签名 ----
+      - name: Verify code signature
+        run: |
+          APP="build/Build/Products/Release/BudsBridge.app"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          # 完整签名必须绑定 Info.plist 并封存资源；裸链接签名不满足
+          codesign -dv --verbose=4 "$APP" 2>&1 | tee /tmp/sig.txt
+          grep -Eq "Info.plist entries=[0-9]+" /tmp/sig.txt
+          grep -Eq "Sealed Resources( version=[0-9]+)?" /tmp/sig.txt
 
       # ---- 打包 ----
       - name: Package (DMG + ZIP)
