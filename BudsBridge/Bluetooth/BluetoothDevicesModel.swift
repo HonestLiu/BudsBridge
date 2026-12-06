@@ -22,6 +22,10 @@ final class BluetoothDevicesModel: ObservableObject {
 
     /// The per-device noise-control surface.
     let listeningModes = BluetoothListeningModeModel()
+    /// 耳机连接时长统计（本地持久化）。
+    let usage = UsageStatsModel()
+    /// 电量变化历史与耗电估算（本地持久化）。
+    let batteryHistory = BatteryHistoryModel()
 
     enum DeviceActionState: Equatable {
         case connecting
@@ -40,6 +44,8 @@ final class BluetoothDevicesModel: ObservableObject {
     /// Battery readings from Edifier's BLE control channel, kept across system
     /// reports so a report without a battery field does not blank the row.
     private var edifierBatteryReadings: [String: Int] = [:]
+    /// Per-earbud / case battery from the Xiaomi / Redmi FD2D channel.
+    private var redmiBatteryReadings: [String: (left: Int?, right: Int?, caseLevel: Int?)] = [:]
 
     private static let refreshInterval: TimeInterval = 60
 
@@ -59,6 +65,23 @@ final class BluetoothDevicesModel: ObservableObject {
         listeningModes.onEdifierBattery = { [weak self] address, percent in
             self?.applyEdifierBattery(percent, forAddress: address)
         }
+        listeningModes.onRedmiBattery = { [weak self] address, left, right, caseLevel in
+            self?.applyRedmiBattery(
+                forAddress: address,
+                left: left,
+                right: right,
+                caseLevel: caseLevel
+            )
+        }
+        // 使用统计变化时同步刷新主窗口里的统计卡片。
+        usage.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        batteryHistory.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
         // A device connecting or leaving updates the list immediately instead of
         // waiting for the safety-net poll.
         connectionEvents.start { [weak self] in
@@ -87,6 +110,8 @@ final class BluetoothDevicesModel: ObservableObject {
         for task in actionClearTasks.values { task.cancel() }
         actionClearTasks.removeAll()
         listeningModes.shutdown()
+        usage.shutdown()
+        batteryHistory.shutdown()
     }
 
     // MARK: - Reading
@@ -214,6 +239,80 @@ final class BluetoothDevicesModel: ObservableObject {
         }
     }
 
+    /// Debug: connect or disconnect the Redmi / Xiaomi device, driven by
+    /// `BUDSBRIDGE_REDMI_CONNECT=1|0`.
+    func debugSetRedmiConnected(_ connected: Bool) {
+        guard let device = devices.first(where: \.isRedmiAudio) else {
+            print("REDMI 调试：设备列表中未找到 Redmi / Xiaomi")
+            fflush(stdout)
+            return
+        }
+        guard device.isConnected != connected else {
+            print("REDMI 调试：已处于\(connected ? "连接" : "断开")状态")
+            fflush(stdout)
+            return
+        }
+        print("REDMI 调试：\(connected ? "连接" : "断开") \(device.name)")
+        fflush(stdout)
+        toggleConnection(device)
+    }
+
+    /// Debug: read noise + EQ + battery from the connected Redmi device.
+    func debugProbeRedmi() {
+        guard let device = devices.first(where: { $0.isRedmiAudio && $0.isConnected }) else {
+            print("REDMI 调试：未找到已连接的 Redmi / Xiaomi")
+            fflush(stdout)
+            return
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let snapshot = try await self.listeningModes.probeRedmi(
+                    address: device.normalizedAddress
+                )
+                let eqName = snapshot.eqProfile.flatMap { RedmiModelCatalog.presetNames[$0] }
+                    ?? snapshot.eqProfile.map { "\($0)" }
+                    ?? "未读到"
+                print("REDMI 探测成功：模式=\(snapshot.mode) EQ=\(eqName) "
+                      + "左=\(snapshot.left.map(String.init) ?? "-") "
+                      + "右=\(snapshot.right.map(String.init) ?? "-") "
+                      + "仓=\(snapshot.caseBattery.map(String.init) ?? "-")")
+            } catch {
+                print("REDMI 探测失败：\(error)")
+            }
+            fflush(stdout)
+        }
+    }
+
+    /// Debug: set a Redmi EQ preset, driven by `BUDSBRIDGE_REDMI_EQ=<id>`.
+    func debugSetRedmiEq(_ profile: UInt8) {
+        guard let device = devices.first(where: { $0.isRedmiAudio && $0.isConnected }) else {
+            print("REDMI 情景模式：未找到已连接的 Redmi / Xiaomi")
+            fflush(stdout)
+            return
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let before = try await self.listeningModes.probeRedmi(
+                    address: device.normalizedAddress
+                )
+                let beforeName = before.eqProfile.flatMap { RedmiModelCatalog.presetNames[$0] }
+                    ?? "未读到"
+                print("REDMI 情景模式：设置前 \(beforeName)")
+                let after = try await self.listeningModes.probeRedmiSetEq(
+                    profile,
+                    address: device.normalizedAddress
+                )
+                let afterName = RedmiModelCatalog.presetNames[after] ?? "\(after)"
+                print("REDMI 情景模式：设置后 \(afterName)")
+            } catch {
+                print("REDMI 情景模式：失败 \(error)")
+            }
+            fflush(stdout)
+        }
+    }
+
     func refresh() {
         guard !isReading else { return }
         isReading = true
@@ -235,6 +334,9 @@ final class BluetoothDevicesModel: ObservableObject {
                 self.edifierBatteryReadings = self.edifierBatteryReadings.filter {
                     connectedAddresses.contains($0.key)
                 }
+                self.redmiBatteryReadings = self.redmiBatteryReadings.filter {
+                    connectedAddresses.contains($0.key)
+                }
                 var levels = report.batteryLevels
                 for (address, percent) in self.edifierBatteryReadings {
                     let existing = levels[address]
@@ -248,8 +350,22 @@ final class BluetoothDevicesModel: ObservableObject {
                         caseLevel: existing?.caseLevel
                     )
                 }
+                for (address, reading) in self.redmiBatteryReadings {
+                    let existing = levels[address]
+                    let deviceID = ordered.first(where: { $0.normalizedAddress == address })?.id
+                        ?? address
+                    levels[address] = BluetoothBatteryLevel(
+                        deviceAddress: existing?.deviceAddress ?? deviceID,
+                        main: existing?.main,
+                        left: reading.left ?? existing?.left,
+                        right: reading.right ?? existing?.right,
+                        caseLevel: reading.caseLevel ?? existing?.caseLevel
+                    )
+                }
                 self.batteryLevels = levels
                 self.defaultOutputAddress = Self.readDefaultOutputBluetoothAddress()
+                self.usage.reconcile(devices: self.devices)
+                self.batteryHistory.record(devices: ordered, levels: levels)
                 self.listeningModes.refresh(devices: self.devices)
                 self.logReport()
             }
@@ -326,8 +442,38 @@ final class BluetoothDevicesModel: ObservableObject {
         guard updated != existing else { return }
         edifierBatteryReadings[address] = percent
         batteryLevels[address] = updated
+        batteryHistory.record(device: device, level: updated)
         if Self.verbose {
             print("EDIFIER 电量：\(address) = \(percent)%")
+            fflush(stdout)
+        }
+    }
+
+    /// Folds the per-earbud / case battery from the Xiaomi / Redmi control
+    /// channel into the published level map.
+    private func applyRedmiBattery(
+        forAddress address: String,
+        left: Int?,
+        right: Int?,
+        caseLevel: Int?
+    ) {
+        guard left != nil || right != nil || caseLevel != nil,
+              let device = devices.first(where: { $0.normalizedAddress == address }) else { return }
+        redmiBatteryReadings[address] = (left: left, right: right, caseLevel: caseLevel)
+        let existing = batteryLevels[address]
+        let updated = BluetoothBatteryLevel(
+            deviceAddress: existing?.deviceAddress ?? device.id,
+            main: existing?.main,
+            left: left ?? existing?.left,
+            right: right ?? existing?.right,
+            caseLevel: caseLevel ?? existing?.caseLevel
+        )
+        guard updated != existing else { return }
+        batteryLevels[address] = updated
+        batteryHistory.record(device: device, level: updated)
+        if Self.verbose {
+            print("REDMI 电量：\(address) 左=\(left.map(String.init) ?? "-") "
+                  + "右=\(right.map(String.init) ?? "-") 仓=\(caseLevel.map(String.init) ?? "-")")
             fflush(stdout)
         }
     }
@@ -365,6 +511,7 @@ final class BluetoothDevicesModel: ObservableObject {
                 if accepted {
                     self.actionStates[address] = nil
                 } else {
+                    self.usage.recordConnectionFailure(device: device)
                     self.reportFailure(address: address)
                 }
                 // The link settles a moment after the request returns; read

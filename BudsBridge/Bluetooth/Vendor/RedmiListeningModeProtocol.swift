@@ -29,6 +29,15 @@ extension RedmiNoiseMode {
     /// The reference implementation always sends `[2, 4, mode]`; `2 4` select the
     /// noise-control parameter slot, and the trailing byte is the mode value.
     var writePayload: [UInt8] { [2, 4, rawValue] }
+
+    /// The shared listening-mode this state maps to.
+    var listeningMode: BluetoothListeningMode {
+        switch self {
+        case .off: return .off
+        case .cancellation: return .noiseCancellation
+        case .transparency: return .transparency
+        }
+    }
 }
 
 /// Maps a shared listening mode to a Redmi mode, or `nil` for a mode this
@@ -39,6 +48,54 @@ func redmiMode(for listeningMode: BluetoothListeningMode) -> RedmiNoiseMode? {
     case .noiseCancellation: return .cancellation
     case .transparency: return .transparency
     case .adaptive: return nil
+    }
+}
+
+/// RCSP configuration IDs used by the Mi / Redmi feature set.
+enum RedmiConfig {
+    /// EQ / 情景模式预设。读取响应值为 1 字节预设 ID。
+    static let eqProfile: UInt16 = 0x0007
+    /// 低延迟 / 游戏模式。读取响应值为 0 或 1。
+    static let latency: UInt16 = 0x002F
+}
+
+/// One snapshot of a Xiaomi / Redmi device over the FD2D control channel.
+struct RedmiSnapshot: Equatable, Sendable {
+    let mode: RedmiNoiseMode
+    /// Current EQ preset ID, when the device answered the config read.
+    let eqProfile: UInt8?
+    let left: Int?
+    let right: Int?
+    let caseBattery: Int?
+}
+
+/// Parses RCSP length-prefixed config records:
+///
+///     [length:1] [config:2] [value:length-2]
+///
+/// `length` includes the two config bytes but not the length byte itself.
+enum RedmiConfigRecords {
+    static func parse(_ bytes: [UInt8]) -> [UInt16: [UInt8]]? {
+        var records: [UInt16: [UInt8]] = [:]
+        var position = 0
+        while position < bytes.count {
+            guard position + 3 <= bytes.count else { return nil }
+            let length = Int(bytes[position])
+            let config = UInt16(bytes[position + 1]) << 8 | UInt16(bytes[position + 2])
+            let end: Int
+            if length == 255 {
+                // Extended record (FF / 0034) carries a big-endian value length.
+                guard config == 0x0034, position + 5 <= bytes.count else { return nil }
+                let extended = Int(bytes[position + 3]) << 8 | Int(bytes[position + 4])
+                end = position + 5 + extended
+            } else {
+                end = position + 1 + length
+            }
+            guard length >= 2, end <= bytes.count, records[config] == nil else { return nil }
+            records[config] = Array(bytes[(position + 3)..<end])
+            position = end
+        }
+        return records
     }
 }
 
@@ -196,6 +253,22 @@ struct RedmiBudsProtocol: Sendable {
 
     mutating func readMode() -> RedmiBudsFrame {
         request(0x09, [255, 255, 255, 255])
+    }
+
+    /// RCSP configuration read (`F3` + config id), used by EQ / latency.
+    mutating func readConfig(_ config: UInt16) -> RedmiBudsFrame {
+        request(0xF3, [UInt8(truncatingIfNeeded: config >> 8), UInt8(truncatingIfNeeded: config)])
+    }
+
+    /// RCSP configuration write (`F2`), payload `[length][config:2][value]`.
+    mutating func writeConfig(_ config: UInt16, value: [UInt8]) -> RedmiBudsFrame {
+        request(
+            0xF2,
+            [UInt8(truncatingIfNeeded: 2 + value.count),
+             UInt8(truncatingIfNeeded: config >> 8),
+             UInt8(truncatingIfNeeded: config)]
+                + value
+        )
     }
 
     /// Feeds one received frame and returns frames to send in response.

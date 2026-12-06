@@ -9,3 +9,7 @@ performer.
 
 The rest of the project is derived from VivoPods (https://github.com/RyuMako/vivopods-mac),
 GPL-3.0-only (see LICENSE).
+
+Xiaomi / Redmi FD2D-RCSP protocol details, EQ preset handling and the model capability
+data in RedmiModelCatalog.swift were derived from MiBudsClient
+(https://github.com/CesurPolat/MiBudsClient), GPL-3.0.

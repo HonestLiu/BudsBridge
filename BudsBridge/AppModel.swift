@@ -1,6 +1,56 @@
+import AppKit
 import Combine
 import Foundation
 import SwiftUI
+
+/// 持久化的应用偏好键。
+enum AppPreferenceKey {
+    static let showInDock = "showInDock"
+    static let launchWithMainWindow = "launchWithMainWindow"
+    static let developerMode = "developerMode"
+    static let appearance = "appearance"
+    static let autoRecordUsage = "autoRecordUsage"
+    static let saveUsageHistory = "saveUsageHistory"
+    static let compactDeviceName = "compactDeviceName"
+    static let menuBarIconOnly = "menuBarIconOnly"
+}
+
+enum AppAppearance: String, CaseIterable, Identifiable, Sendable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+
+    var nsAppearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
+enum MainRoute: Hashable, Sendable {
+    case overview
+    case device(String)
+    case statistics
+    case debug
+    case settings
+}
+
+@MainActor
+final class AppRouter: ObservableObject {
+    @Published var route: MainRoute = .overview
+}
 
 struct LogLine: Identifiable {
     let id = UUID()
@@ -8,6 +58,12 @@ struct LogLine: Identifiable {
     let text: String
     let hex: String?
     let outgoing: Bool
+}
+
+/// 一个统一的情景模式 / EQ 选项，供面板与主窗口共用。
+struct EqOption: Identifiable, Equatable, Hashable {
+    let id: UInt8
+    let name: String
 }
 
 @MainActor
@@ -27,9 +83,34 @@ final class AppModel: ObservableObject {
     /// 开机自启状态。面板要据此打勾，所以做成 @Published 而不是每次读系统。
     @Published var launchAtLogin = LoginItem.isEnabled
     @Published var launchAtLoginNeedsApproval = LoginItem.requiresApproval
+    /// 是否在 Dock 中显示图标。默认关闭，保持纯菜单栏应用。
+    @Published var showInDock = UserDefaults.standard.bool(forKey: AppPreferenceKey.showInDock)
+    /// 启动时是否直接打开主窗口。默认关闭，即静默启动。
+    @Published var launchWithMainWindow = UserDefaults.standard.bool(forKey: AppPreferenceKey.launchWithMainWindow)
+    /// 是否显示调试台等开发者内容。
+    @Published var developerMode = UserDefaults.standard.bool(forKey: AppPreferenceKey.developerMode)
+    /// 外观偏好：跟随系统 / 浅色 / 深色。
+    @Published var appearance = AppAppearance(
+        rawValue: UserDefaults.standard.string(forKey: AppPreferenceKey.appearance) ?? ""
+    ) ?? .system
+    /// 是否自动记录使用时长与电量历史。
+    @Published var autoRecordUsage =
+        (UserDefaults.standard.object(forKey: AppPreferenceKey.autoRecordUsage) as? Bool) ?? true
+    /// 是否把历史记录写入磁盘。
+    @Published var saveUsageHistory =
+        (UserDefaults.standard.object(forKey: AppPreferenceKey.saveUsageHistory) as? Bool) ?? true
+    /// 面板标题是否使用紧凑设备名（去掉空格并调整大小写）。默认关闭，保持原样。
+    @Published var compactDeviceName =
+        UserDefaults.standard.bool(forKey: AppPreferenceKey.compactDeviceName)
+    /// 菜单栏是否只显示耳机图标、隐藏电量文字。默认关闭。
+    @Published var menuBarIconOnly =
+        UserDefaults.standard.bool(forKey: AppPreferenceKey.menuBarIconOnly)
 
-    /// 由 StatusBarController 注入：打开调试台窗口。
-    var openDebugConsole: (() -> Void)?
+    /// 主窗口导航状态。
+    let router = AppRouter()
+
+    /// 由 StatusBarController 注入：打开 SwiftUI 主窗口。
+    var openMainWindow: (() -> Void)?
 
     /// 所有已配对的蓝牙耳机（AirPods / HUAWEI / Redmi / OPPO / 其他），以及
     /// 它们的电量、连接状态与降噪控制。vivo 耳机同时走 GAIA 会话。
@@ -46,6 +127,16 @@ final class AppModel: ObservableObject {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
+
+        router.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+
+        bluetooth.usage.setTrackingEnabled(autoRecordUsage)
+        bluetooth.usage.persistenceEnabled = saveUsageHistory
+        bluetooth.batteryHistory.setTrackingEnabled(autoRecordUsage)
+        bluetooth.batteryHistory.persistenceEnabled = saveUsageHistory
 
         // 必须在这里启动，不能放在 SwiftUI 视图的 onAppear：
         // 下拉面板的内容视图只有用户点开时才创建，那样不点开就永远不连接，
@@ -113,34 +204,111 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// 状态栏面板的原生选择控件：直接选择模式（包括关闭）。
+    func setPrimaryListeningMode(_ mode: BluetoothListeningMode) {
+        if let primary = bluetooth.primaryDevice {
+            setListeningMode(mode, for: primary)
+        } else if state.isReady, let vivoMode = mode.vivoNoiseMode {
+            setNoise(vivoMode)
+        }
+    }
+
+    /// 指定设备的聆听模式状态；vivo 使用 GAIA 状态，其他品牌使用统一控制层。
+    func listeningModePresentation(for device: BluetoothDevice) -> BluetoothListeningModePresentation? {        if device.isVivoAudio, state.isReady {
+            let action: BluetoothListeningModeActionState
+            if let pendingNoiseMode {
+                action = .changing(to: pendingNoiseMode.listeningMode)
+            } else {
+                action = .idle
+            }
+            return BluetoothListeningModePresentation(
+                availableModes: [.noiseCancellation, .off, .transparency],
+                selectedMode: effectiveNoiseMode?.listeningMode,
+                actionState: action
+            )
+        }
+        return bluetooth.listeningModes.presentation(for: device)
+    }
+
+    /// 直接选择聆听模式（包括“关闭”），供设备详情页的原生选择控件使用。
+    func setListeningMode(_ mode: BluetoothListeningMode, for device: BluetoothDevice) {
+        if device.isVivoAudio, state.isReady, let vivoMode = mode.vivoNoiseMode {
+            setNoise(vivoMode)
+        } else {
+            bluetooth.listeningModes.setModeDirectly(
+                mode,
+                forAddress: device.normalizedAddress
+            )
+        }
+    }
+
     /// 漫步者耳机切换模式后的冷却截止时间；冷却期间模式按钮不可点击。
     var primaryModeCooldownUntil: Date? {
         guard let primary = bluetooth.primaryDevice else { return nil }
         return bluetooth.listeningModes.cooldownDeadline(for: primary)
     }
 
-    // MARK: - 漫步者情景模式（EQ）
+    // MARK: - 情景模式（EQ）
 
-    /// 当前主设备是否为漫步者耳机。
-    var isEdifierPrimary: Bool {
-        bluetooth.primaryDevice?.isEdifierAudio == true
+    func eqOptions(for device: BluetoothDevice) -> [EqOption] {
+        if device.isEdifierAudio {
+            return EdifierEqMode.allCases.map {
+                EqOption(id: $0.rawValue, name: $0.displayName)
+            }
+        }
+        if device.isRedmiAudio {
+            return RedmiModelCatalog.presets(for: device.name).map {
+                EqOption(id: $0.id, name: $0.name)
+            }
+        }
+        return []
     }
 
-    /// 当前主设备的情景模式，读取失败或不是漫步者时为 nil。
-    var primaryEqMode: EdifierEqMode? {
-        guard let primary = bluetooth.primaryDevice, primary.isEdifierAudio else { return nil }
-        return bluetooth.listeningModes.edifierEqMode(for: primary)
+    func eqSelection(for device: BluetoothDevice) -> UInt8? {
+        if device.isEdifierAudio {
+            return bluetooth.listeningModes.edifierEqMode(for: device)?.rawValue
+        }
+        if device.isRedmiAudio {
+            return bluetooth.listeningModes.redmiEqMode(for: device)
+        }
+        return nil
     }
 
-    /// 正在写入中的情景模式。
-    var primaryEqPending: EdifierEqMode? {
-        guard let primary = bluetooth.primaryDevice, primary.isEdifierAudio else { return nil }
-        return bluetooth.listeningModes.edifierEqPending(for: primary)
+    func eqPending(for device: BluetoothDevice) -> UInt8? {
+        if device.isEdifierAudio {
+            return bluetooth.listeningModes.edifierEqPending(for: device)?.rawValue
+        }
+        if device.isRedmiAudio {
+            return bluetooth.listeningModes.redmiEqPending(for: device)
+        }
+        return nil
     }
 
-    func setPrimaryEqMode(_ mode: EdifierEqMode) {
-        guard let primary = bluetooth.primaryDevice, primary.isEdifierAudio else { return }
-        bluetooth.listeningModes.setEdifierEqMode(mode, for: primary)
+    func setEqOption(_ id: UInt8, for device: BluetoothDevice) {
+        if device.isEdifierAudio, let mode = EdifierEqMode(rawValue: id) {
+            bluetooth.listeningModes.setEdifierEqMode(mode, for: device)
+        } else if device.isRedmiAudio {
+            bluetooth.listeningModes.setRedmiEqProfile(id, for: device)
+        }
+    }
+
+    var primaryEqOptions: [EqOption] {
+        bluetooth.primaryDevice.map { eqOptions(for: $0) } ?? []
+    }
+
+    var hasPrimaryEq: Bool { !primaryEqOptions.isEmpty }
+
+    var primaryEqSelection: UInt8? {
+        bluetooth.primaryDevice.flatMap { eqSelection(for: $0) }
+    }
+
+    var primaryEqPendingSelection: UInt8? {
+        bluetooth.primaryDevice.flatMap { eqPending(for: $0) }
+    }
+
+    func setPrimaryEqOption(_ id: UInt8) {
+        guard let primary = bluetooth.primaryDevice else { return }
+        setEqOption(id, for: primary)
     }
 
     // MARK: - 状态栏展示
@@ -183,10 +351,14 @@ final class AppModel: ObservableObject {
         return bluetooth.primaryDevice?.symbolName ?? "airpods.gen3"
     }
 
-    /// 菜单栏用的紧凑设备名：去掉空格，如 "vivo TWS 5" → "VivoTws5"。
+    /// 面板标题用的设备名；设置中开启「紧凑设备名」时去掉空格并调整大小写。
     var shortDeviceName: String {
-        if let primary = bluetooth.primaryDevice { return compactName(primary.name) }
-        if case .ready(let raw) = state { return compactName(raw) }
+        if let primary = bluetooth.primaryDevice {
+            return compactDeviceName ? compactName(primary.name) : primary.name
+        }
+        if case .ready(let raw) = state {
+            return compactDeviceName ? compactName(raw) : raw
+        }
         return "BudsBridge"
     }
 
@@ -223,6 +395,7 @@ final class AppModel: ObservableObject {
     // MARK: - 生命周期
 
     func start() {
+        loadLocalControllerMacIfNeeded()
         guard session == nil else {
             // 已经建好会话时，start 表示「重新找一次设备」
             session?.start()
@@ -341,6 +514,21 @@ final class AppModel: ObservableObject {
         bluetooth.debugSetEdifierEq(raw)
     }
 
+    /// 调试：连接 / 断开 Redmi / Xiaomi 耳机。
+    func debugSetRedmiConnected(_ connected: Bool) {
+        bluetooth.debugSetRedmiConnected(connected)
+    }
+
+    /// 调试：读取 Redmi 的降噪、EQ 与电量。
+    func debugProbeRedmi() {
+        bluetooth.debugProbeRedmi()
+    }
+
+    /// 调试：设置 Redmi 情景模式。
+    func debugSetRedmiEq(_ profile: UInt8) {
+        bluetooth.debugSetRedmiEq(profile)
+    }
+
     func setNoise(_ mode: NoiseMode) {
         pendingNoiseMode = mode
         session?.setNoiseMode(mode)
@@ -364,6 +552,98 @@ final class AppModel: ObservableObject {
         launchAtLoginNeedsApproval = LoginItem.requiresApproval
     }
 
+    // MARK: - 启动与外观设置
+
+    /// 切换是否在 Dock 中显示图标，并立即应用激活策略。
+    func setShowInDock(_ value: Bool) {
+        guard showInDock != value else { return }
+        showInDock = value
+        UserDefaults.standard.set(value, forKey: AppPreferenceKey.showInDock)
+        applyActivationPolicy()
+    }
+
+    /// 切换启动时是否直接显示主窗口（关闭即静默启动）。
+    func setLaunchWithMainWindow(_ value: Bool) {
+        guard launchWithMainWindow != value else { return }
+        launchWithMainWindow = value
+        UserDefaults.standard.set(value, forKey: AppPreferenceKey.launchWithMainWindow)
+    }
+
+    /// 按当前设置应用激活策略：regular 显示 Dock 图标，accessory 不显示。
+    func applyActivationPolicy() {
+        NSApp.setActivationPolicy(showInDock ? .regular : .accessory)
+    }
+
+    // MARK: - 导航与统计偏好
+
+    /// 从菜单栏面板 / 菜单打开主窗口并切换到指定页面。
+    func showRoute(_ route: MainRoute) {
+        navigate(to: route)
+        openMainWindow?()
+    }
+
+    /// 只切换主窗口内部页面，不主动打开窗口。
+    func navigate(to route: MainRoute) {
+        router.route = (route == .debug && !developerMode) ? .overview : route
+    }
+
+    func setDeveloperMode(_ value: Bool) {
+        guard developerMode != value else { return }
+        developerMode = value
+        UserDefaults.standard.set(value, forKey: AppPreferenceKey.developerMode)
+        if !value, router.route == .debug {
+            router.route = .overview
+        }
+    }
+
+    func setAppearance(_ value: AppAppearance) {
+        guard appearance != value else { return }
+        appearance = value
+        UserDefaults.standard.set(value.rawValue, forKey: AppPreferenceKey.appearance)
+        applyAppearance()
+    }
+
+    func applyAppearance() {
+        NSApp.appearance = appearance.nsAppearance
+    }
+
+    func setCompactDeviceName(_ value: Bool) {
+        guard compactDeviceName != value else { return }
+        compactDeviceName = value
+        UserDefaults.standard.set(value, forKey: AppPreferenceKey.compactDeviceName)
+    }
+
+    func setMenuBarIconOnly(_ value: Bool) {
+        guard menuBarIconOnly != value else { return }
+        menuBarIconOnly = value
+        UserDefaults.standard.set(value, forKey: AppPreferenceKey.menuBarIconOnly)
+    }
+
+    func setAutoRecordUsage(_ value: Bool) {
+        guard autoRecordUsage != value else { return }
+        autoRecordUsage = value
+        UserDefaults.standard.set(value, forKey: AppPreferenceKey.autoRecordUsage)
+        bluetooth.usage.setTrackingEnabled(value)
+        bluetooth.batteryHistory.setTrackingEnabled(value)
+    }
+
+    func setSaveUsageHistory(_ value: Bool) {
+        guard saveUsageHistory != value else { return }
+        saveUsageHistory = value
+        UserDefaults.standard.set(value, forKey: AppPreferenceKey.saveUsageHistory)
+        bluetooth.usage.persistenceEnabled = value
+        bluetooth.batteryHistory.persistenceEnabled = value
+    }
+
+    func clearStatistics() {
+        bluetooth.usage.clearAll()
+        bluetooth.batteryHistory.clearAll()
+    }
+
+    func clearDebugLog() {
+        logLines.removeAll()
+    }
+
     /// 切换/断开多连接设备。命令号 `0x014A` 取自官方 APK 反编译。
     func toggleDevice(_ device: MultiConnectDevice) {
         // 当前这台 Mac 自己不允许断开——断了就再也发不出命令了
@@ -381,13 +661,29 @@ final class AppModel: ObservableObject {
     /// 依据：设备表里本机那条的 MAC 与 Mac 蓝牙控制器地址一致
     /// （实测 `AA:BB:CC:44:55:66` 同时出现在设备表与 `system_profiler` 中）。
     func isSelf(_ device: MultiConnectDevice) -> Bool {
-        device.macAddress.caseInsensitiveCompare(localControllerMac ?? "") == .orderedSame
+        guard let localControllerMac else { return false }
+        return device.macAddress.caseInsensitiveCompare(localControllerMac) == .orderedSame
     }
 
     /// 本机蓝牙控制器地址，用于识别设备表里的「自己」。
-    private lazy var localControllerMac: String? = Self.readLocalControllerMac()
+    /// 启动时在后台读取一次；不能在视图更新期间同步运行 system_profiler，
+    /// 否则 waitUntilExit() 会重入 RunLoop，触发 SwiftUI AttributeGraph 崩溃。
+    @Published private(set) var localControllerMac: String?
+    private var localControllerMacTask: Task<Void, Never>?
 
-    private static func readLocalControllerMac() -> String? {
+    private func loadLocalControllerMacIfNeeded() {
+        guard localControllerMac == nil, localControllerMacTask == nil else { return }
+        localControllerMacTask = Task { [weak self] in
+            let mac = await Task.detached(priority: .utility) {
+                Self.readLocalControllerMac()
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            self.localControllerMac = mac
+            self.localControllerMacTask = nil
+        }
+    }
+
+    nonisolated private static func readLocalControllerMac() -> String? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
         p.arguments = ["SPBluetoothDataType"]

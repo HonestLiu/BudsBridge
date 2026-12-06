@@ -4,78 +4,100 @@ import SwiftUI
 ///
 /// 面板以「当前主设备」为中心：顶部是设备名与电量，中间是该设备支持的降噪
 /// 模式（vivo GAIA、AirPods CoreAudio、HUAWEI / Redmi / OPPO 厂商 SPP 都归一到
-/// 同一组胶囊按钮），下面是所有已配对的蓝牙耳机，可直接连接 / 断开或切换主设备。
+/// 同一组玻璃胶囊按钮），下面是所有已配对的蓝牙耳机，可直接连接 / 断开或切换主设备。
 struct PanelView: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 12) {
             header
             if let modes = model.primaryModes, modes.availableModes.count >= 2 {
-                Divider().padding(.vertical, 10)
+                sectionDivider
                 modeSection(modes)
             }
-            if model.isEdifierPrimary, model.primaryModes != nil {
-                Divider().padding(.vertical, 10)
+            if model.hasPrimaryEq, model.primaryModes != nil {
+                sectionDivider
                 eqSection
             }
-            Divider().padding(.vertical, 10)
+            sectionDivider
             devicesSection
-            if !model.devices.isEmpty {
-                Divider().padding(.vertical, 10)
-                multiConnectSection
-            }
-            Divider().padding(.vertical, 10)
+            sectionDivider
             footer
         }
-        .padding(14)
+        .padding(16)
         // fixedSize 锁定纵向为内容高度，避免内部的 Spacer 把面板顶到屏幕外
-        .frame(width: 300)
+        .frame(width: 320)
         .fixedSize(horizontal: false, vertical: true)
+        // NSPopover 的玻璃背景会透出桌面颜色，铺一层厚材质保证文字对比度
+        .background(.thickMaterial)
+    }
+
+    private var sectionDivider: some View {
+        Divider()
+            .opacity(0.45)
     }
 
     // MARK: - 头部：主设备 + 电量
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Image(systemName: model.statusSymbol)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(.secondary)
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: model.statusSymbol)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(model.primaryIsConnected ? Color.accentColor : Color.secondary)
+                .frame(width: 38, height: 38)
+                .liquidGlass(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous),
+                    tint: (model.primaryIsConnected ? Color.accentColor : Color.secondary)
+                        .opacity(0.14)
+                )
 
-                Text(model.primaryDisplayName)
-                    .font(.system(size: 14, weight: .semibold))
-                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    Text(model.primaryDisplayName)
+                        .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
 
-                Spacer()
+                    Circle()
+                        .fill(model.primaryIsConnected
+                              ? Color.green
+                              : Color.secondary.opacity(0.4))
+                        .frame(width: 6, height: 6)
+                }
 
-                Circle()
-                    .fill(model.primaryIsConnected ? Color.green : Color.secondary.opacity(0.4))
-                    .frame(width: 6, height: 6)
+                headerBattery
             }
 
-            headerBattery
+            Spacer(minLength: 0)
         }
     }
 
     @ViewBuilder
     private var headerBattery: some View {
         if model.usesVivoControls, !model.batteryCache.isEmpty {
-            HStack(spacing: 14) {
-                if let l = model.batteryCache.left {
-                    BatteryPill(label: "左", reading: l)
-                }
-                if let r = model.batteryCache.right {
-                    BatteryPill(label: "右", reading: r)
-                }
-                if let c = model.batteryCache.charging {
-                    BatteryPill(label: "仓", reading: c)
+            GlassGroup(spacing: 5) {
+                HStack(spacing: 5) {
+                    if let l = model.batteryCache.left {
+                        BatteryPill(label: "左", reading: l)
+                    }
+                    if let r = model.batteryCache.right {
+                        BatteryPill(label: "右", reading: r)
+                    }
+                    if let c = model.batteryCache.charging {
+                        BatteryPill(label: "仓", reading: c)
+                    }
                 }
             }
         } else if let level = model.bluetooth.primaryBatteryLevel, let summary = level.summary {
+            let isLow = level.lowestLevel.map { $0 < 20 } == true
             Text(summary)
-                .font(.system(size: 12, weight: .medium, design: .rounded))
-                .foregroundStyle(level.lowestLevel.map { $0 < 20 } == true ? Color.red : Color.primary)
+                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                .foregroundStyle(isLow ? Color.red : Color.primary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .liquidGlass(
+                    Capsule(style: .continuous),
+                    tint: isLow ? Color.red.opacity(0.14) : nil
+                )
         } else {
             Text(model.primaryStatusLabel)
                 .font(.system(size: 11))
@@ -88,11 +110,14 @@ struct PanelView: View {
     private func modeSection(_ modes: BluetoothListeningModePresentation) -> some View {
         let cooldownUntil = model.primaryModeCooldownUntil
         let coolingDown = cooldownUntil.map { $0 > Date() } ?? false
-        return VStack(alignment: .leading, spacing: 7) {
+        let order: [BluetoothListeningMode] = [.noiseCancellation, .transparency, .adaptive, .off]
+        var available = modes.availableModes
+        if !available.contains(.off) { available.append(.off) }
+        let options = order.filter { available.contains($0) }
+
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 4) {
-                Text("降噪模式")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
+                sectionLabel("聆听模式")
                 Spacer()
                 if let until = cooldownUntil, until > Date() {
                     CooldownBadge(until: until)
@@ -102,35 +127,36 @@ struct PanelView: View {
                         .font(.system(size: 9))
                         .foregroundStyle(.red)
                         .help("切换失败，已回到设备当前模式")
+                } else if modes.isChanging {
+                    ProgressView().controlSize(.mini)
                 }
             }
 
-            HStack(spacing: 6) {
-                ForEach(modes.availableModes, id: \.self) { mode in
-                    ModeCapsule(
-                        mode: mode,
-                        selected: modes.selectedMode == mode,
-                        pending: modes.isChanging(to: mode)
-                            || (modes.selectedMode == mode && modes.isChanging(to: .off)),
-                        enabled: !modes.isChanging && !coolingDown
-                    ) {
-                        model.setPrimaryMode(mode)
+            GlassSegmentedControl(
+                options: options,
+                compact: true,
+                title: { $0.displayName },
+                selection: Binding<BluetoothListeningMode?>(
+                    get: { modes.selectedMode },
+                    set: { newValue in
+                        guard let newValue else { return }
+                        model.setPrimaryListeningMode(newValue)
                     }
-                }
-            }
+                )
+            )
+            .disabled(modes.isChanging || coolingDown)
+            .opacity(modes.isChanging || coolingDown ? 0.6 : 1)
         }
     }
 
-    // MARK: - 漫步者情景模式
+    // MARK: - 情景模式 / EQ
 
     private var eqSection: some View {
-        let selected = model.primaryEqMode
-        let pending = model.primaryEqPending
-        return VStack(alignment: .leading, spacing: 7) {
+        let options = model.primaryEqOptions
+        let pending = model.primaryEqPendingSelection
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 4) {
-                Text("情景模式")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
+                sectionLabel("音效")
                 Spacer()
                 if pending != nil {
                     ProgressView()
@@ -138,28 +164,32 @@ struct PanelView: View {
                 }
             }
 
-            HStack(spacing: 6) {
-                ForEach(EdifierEqMode.allCases) { mode in
-                    EqCapsule(
-                        mode: mode,
-                        selected: selected == mode,
-                        pending: pending == mode,
-                        enabled: pending == nil
-                    ) {
-                        model.setPrimaryEqMode(mode)
+            GlassChoiceButtons(
+                options: options,
+                title: { $0.name },
+                compact: true,
+                selection: Binding<EqOption?>(
+                    get: {
+                        guard let id = model.primaryEqSelection else { return nil }
+                        return options.first { $0.id == id }
+                    },
+                    set: { option in
+                        guard let option else { return }
+                        model.setPrimaryEqOption(option.id)
                     }
-                }
-            }
+                )
+            )
+            .disabled(pending != nil)
+            .opacity(pending != nil ? 0.7 : 1)
         }
     }
 
     // MARK: - 蓝牙设备列表
+
     private var devicesSection: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 5) {
-                Text("蓝牙设备")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
+                sectionLabel("蓝牙设备")
 
                 if model.bluetooth.isReading {
                     ProgressView()
@@ -174,7 +204,7 @@ struct PanelView: View {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 10))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
                 .help("刷新蓝牙设备")
             }
 
@@ -202,50 +232,40 @@ struct PanelView: View {
         }
     }
 
-    // MARK: - vivo 多连接
+    // MARK: - 底部
 
-    private var multiConnectSection: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text("vivo 多连接设备")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
+    private var footer: some View {
+        GlassGroup(spacing: 8) {
+            HStack(spacing: 8) {
+                GlassIconButton(symbol: "macwindow", help: "主界面") {
+                    model.showRoute(.overview)
+                }
 
-            ForEach(model.devices) { d in
-                DeviceRow(
-                    device: d,
-                    isSelf: model.isSelf(d),
-                    enabled: model.canControlDevices
-                ) {
-                    model.toggleDevice(d)
+                GlassIconButton(symbol: "chart.bar.xaxis", help: "使用统计") {
+                    model.showRoute(.statistics)
+                }
+
+                GlassIconButton(symbol: "gearshape", help: "设置") {
+                    model.showRoute(.settings)
+                }
+
+                GlassIconButton(symbol: "arrow.clockwise", help: "刷新") {
+                    model.refresh()
+                }
+
+                Spacer(minLength: 4)
+
+                GlassIconButton(symbol: "power", help: "退出 BudsBridge") {
+                    model.quit()
                 }
             }
         }
     }
 
-    // MARK: - 底部
-
-    private var footer: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            PanelButton(title: "刷新", symbol: "arrow.clockwise") {
-                model.refresh()
-            }
-
-            PanelButton(
-                title: "开机时启动",
-                symbol: model.launchAtLogin ? "checkmark.square" : "square",
-                subtitle: model.launchAtLoginNeedsApproval ? "需在系统设置中批准" : nil
-            ) {
-                model.toggleLaunchAtLogin()
-            }
-
-            PanelButton(title: "调试台", symbol: "terminal") {
-                model.openDebugConsole?()
-            }
-
-            PanelButton(title: "退出 BudsBridge", symbol: "power") {
-                model.quit()
-            }
-        }
+    private func sectionLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.secondary)
     }
 }
 
@@ -265,10 +285,10 @@ struct BatteryPill: View {
     var body: some View {
         HStack(spacing: 3) {
             Text(label)
-                .font(.system(size: 11))
+                .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
             Text("\(reading.level)%")
-                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
                 .foregroundStyle(tint)
             if reading.charging {
                 Image(systemName: "bolt.fill")
@@ -276,6 +296,9 @@ struct BatteryPill: View {
                     .foregroundStyle(.green)
             }
         }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .liquidGlass(Capsule(style: .continuous))
         .help(reading.isStale ? "\(label)：上次读到的数值，非当前状态" : "")
     }
 }
@@ -294,90 +317,6 @@ struct CooldownBadge: View {
             .font(.system(size: 9))
             .foregroundStyle(.secondary)
         }
-    }
-}
-
-/// 漫步者情景模式（EQ）的胶囊按钮。
-struct EqCapsule: View {
-    let mode: EdifierEqMode
-    let selected: Bool
-    let pending: Bool
-    let enabled: Bool
-    let action: () -> Void
-
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 3) {
-                if pending {
-                    ProgressView().controlSize(.mini)
-                }
-                Text(mode.displayName)
-                    .font(.system(size: 10.5))
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 5)
-            .background(
-                Capsule().fill(
-                    selected
-                        ? Color.accentColor
-                        : (hovering ? Color.secondary.opacity(0.2) : Color.secondary.opacity(0.11))
-                )
-            )
-            .foregroundStyle(selected ? Color.white : Color.primary)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .onHover { hovering = $0 }
-    }
-}
-
-/// 一个降噪模式的胶囊按钮。
-struct ModeCapsule: View {
-    let mode: BluetoothListeningMode
-    let selected: Bool
-    let pending: Bool
-    let enabled: Bool
-    let action: () -> Void
-
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Group {
-                    if pending {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Image(systemName: mode.symbolName)
-                            .font(.system(size: 11))
-                    }
-                }
-                .frame(width: 14, height: 14)
-
-                Text(mode.displayName)
-                    .font(.system(size: 10.5))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .background(
-                Capsule().fill(
-                    selected
-                        ? Color.accentColor
-                        : (hovering ? Color.secondary.opacity(0.2) : Color.secondary.opacity(0.11))
-                )
-            )
-            .foregroundStyle(selected ? Color.white : Color.primary)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .onHover { hovering = $0 }
     }
 }
 
@@ -431,16 +370,16 @@ struct BluetoothDeviceRow: View {
                     if isPrimary, device.isConnected {
                         Image(systemName: "checkmark")
                             .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.accentColor)
                     }
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 5)
+                .background {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(background)
-                )
+                }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -460,7 +399,9 @@ struct BluetoothDeviceRow: View {
     }
 
     private var background: Color {
-        if isPrimary { return Color.accentColor.opacity(0.10) }
+        if isPrimary && device.isConnected {
+            return Color.accentColor.opacity(hovering ? 0.18 : 0.12)
+        }
         return hovering ? Color.secondary.opacity(0.10) : .clear
     }
 
@@ -477,91 +418,5 @@ struct BluetoothDeviceRow: View {
             Text(device.isConnected ? "断开" : "连接")
                 .font(.system(size: 9))
         }
-    }
-}
-
-/// vivo 多连接设备表中的一行。
-struct DeviceRow: View {
-    let device: MultiConnectDevice
-    let isSelf: Bool
-    let enabled: Bool
-    let action: () -> Void
-
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(device.isActive ? Color.green
-                          : (device.isConnected ? Color.orange : Color.secondary.opacity(0.35)))
-                    .frame(width: 6, height: 6)
-
-                Text(isSelf ? "\(device.name)（本机）" : device.name)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
-                Spacer(minLength: 4)
-
-                Text(device.stateLabel)
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 5)
-                    .fill(hovering && canTap ? Color.secondary.opacity(0.15) : Color.clear)
-            )
-        }
-        .buttonStyle(.plain)
-        .disabled(!canTap)
-        .onHover { hovering = $0 }
-        .help(isSelf ? "当前主机，不能断开" : device.macAddress)
-    }
-
-    private var canTap: Bool { enabled && !isSelf }
-}
-
-/// 面板底部的行式按钮，悬停高亮。
-struct PanelButton: View {
-    let title: String
-    let symbol: String
-    var subtitle: String? = nil
-    let action: () -> Void
-
-    @State private var hovering = false
-    @Environment(\.isEnabled) private var isEnabled
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 7) {
-                Image(systemName: symbol)
-                    .font(.system(size: 11))
-                    .frame(width: 14)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(title)
-                        .font(.system(size: 12))
-                    if let subtitle {
-                        Text(subtitle)
-                            .font(.system(size: 9))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
-            }
-            .foregroundStyle(isEnabled ? Color.primary : Color.secondary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 5)
-                    .fill(hovering && isEnabled ? Color.secondary.opacity(0.15) : Color.clear)
-            )
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
     }
 }

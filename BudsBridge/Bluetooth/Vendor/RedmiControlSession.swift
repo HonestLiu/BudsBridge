@@ -44,6 +44,18 @@ final class RedmiControlSession: NSObject, IOBluetoothRFCOMMChannelDelegate, @un
     private var pendingToken: UInt64 = 0
     private var pendingTimeout: Task<Void, Never>?
 
+    // RCSP config requests (EQ / latency) share the authenticated channel but
+    // complete from F3 config responses rather than the noise state.
+    private struct ConfigPending {
+        let token: UInt64
+        let config: UInt16
+        let sequence: UInt8
+        let continuation: CheckedContinuation<[UInt8], any Error>
+    }
+    private var configPending: ConfigPending?
+    private var configPendingTimeout: Task<Void, Never>?
+    private var configToken: UInt64 = 0
+
     // Serialises operations without blocking a thread.
     private var operationBusy = false
     private var operationWaiters: [CheckedContinuation<Void, Never>] = []
@@ -88,6 +100,53 @@ final class RedmiControlSession: NSObject, IOBluetoothRFCOMMChannelDelegate, @un
         return try await runSet(mode)
     }
 
+    /// Noise mode + EQ preset + per-earbud/case battery in one serialized pass.
+    /// EQ is best-effort: a device that does not answer the config read still
+    /// returns its noise state and battery.
+    func readSnapshot() async throws -> RedmiSnapshot {
+        await acquireOperation()
+        defer { releaseOperation() }
+        try await ensureConnected()
+
+        let mode: RedmiNoiseMode
+        if let cached = cachedMode() {
+            mode = cached
+        } else {
+            mode = try await runRead().mode
+        }
+
+        let eqProfile = (try? await readConfigLocked(RedmiConfig.eqProfile, timeout: 1.5))?.first
+        let battery = engineBattery()
+        return RedmiSnapshot(
+            mode: mode,
+            eqProfile: eqProfile,
+            left: battery.left,
+            right: battery.right,
+            caseBattery: battery.case
+        )
+    }
+
+    /// Writes an EQ preset and returns the preset read back from the device.
+    func setEqProfile(_ profile: UInt8) async throws -> UInt8 {
+        await acquireOperation()
+        defer { releaseOperation() }
+        try await ensureConnected()
+
+        try await writeConfigLocked(RedmiConfig.eqProfile, value: [profile])
+        for attempt in 0..<10 {
+            try await Task.sleep(nanoseconds: attempt == 0 ? 250_000_000 : 150_000_000)
+            if let observed = try? await readConfigLocked(RedmiConfig.eqProfile, timeout: 1.2),
+               let current = observed.first, current == profile {
+                return current
+            }
+        }
+        if let observed = try? await readConfigLocked(RedmiConfig.eqProfile, timeout: 1.5),
+           let current = observed.first {
+            return current
+        }
+        throw RedmiListeningModeError.timeout
+    }
+
     /// Closes the channel and fails any waiters. Idempotent.
     func close() {
         lock.lock()
@@ -103,6 +162,10 @@ final class RedmiControlSession: NSObject, IOBluetoothRFCOMMChannelDelegate, @un
         pendingKind = nil
         let connectTimeout = self.connectTimeout; self.connectTimeout = nil
         let pendingTimeout = self.pendingTimeout; self.pendingTimeout = nil
+        let configPending = self.configPending
+        self.configPending = nil
+        let configPendingTimeout = self.configPendingTimeout
+        self.configPendingTimeout = nil
         let opWaiters = self.operationWaiters
         self.operationWaiters.removeAll()
         self.operationBusy = false
@@ -110,9 +173,11 @@ final class RedmiControlSession: NSObject, IOBluetoothRFCOMMChannelDelegate, @un
 
         connectTimeout?.cancel()
         pendingTimeout?.cancel()
+        configPendingTimeout?.cancel()
         channel?.close()
         connectWaiters.forEach { $0.resume(throwing: CancellationError()) }
         pending?.resume(throwing: CancellationError())
+        configPending?.continuation.resume(throwing: CancellationError())
         opWaiters.forEach { $0.resume() }
     }
 
@@ -247,12 +312,18 @@ final class RedmiControlSession: NSObject, IOBluetoothRFCOMMChannelDelegate, @un
         pendingKind = nil
         let pendingTimeout = self.pendingTimeout
         self.pendingTimeout = nil
+        let configPending = self.configPending
+        self.configPending = nil
+        let configPendingTimeout = self.configPendingTimeout
+        self.configPendingTimeout = nil
         lock.unlock()
         timeout?.cancel()
         pendingTimeout?.cancel()
+        configPendingTimeout?.cancel()
         channel?.close()
         waiters.forEach { $0.resume(throwing: error) }
         pending?.resume(throwing: error)
+        configPending?.continuation.resume(throwing: error)
     }
 
     // MARK: - Read / set
@@ -397,6 +468,116 @@ final class RedmiControlSession: NSObject, IOBluetoothRFCOMMChannelDelegate, @un
         }
     }
 
+    // MARK: - Config transactions (EQ / latency)
+
+    /// Sends an F3 config read and waits for the matching F3 response. Caller
+    /// holds the operation slot but not the lock.
+    private func readConfigLocked(
+        _ config: UInt16,
+        timeout: TimeInterval
+    ) async throws -> [UInt8] {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[UInt8], any Error>) in
+            lock.lock()
+            if stopped || !ready {
+                lock.unlock()
+                continuation.resume(throwing: RedmiListeningModeError.notOpen)
+                return
+            }
+            if configPending != nil {
+                lock.unlock()
+                continuation.resume(throwing: RedmiListeningModeError.timeout)
+                return
+            }
+
+            let frame = engine.readConfig(config)
+            configToken &+= 1
+            let token = configToken
+            configPending = ConfigPending(
+                token: token,
+                config: config,
+                sequence: frame.sequence,
+                continuation: continuation
+            )
+            guard sendLocked(frame) else {
+                configPending = nil
+                lock.unlock()
+                continuation.resume(throwing: RedmiListeningModeError.writeFailed(-1))
+                return
+            }
+
+            let task = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                guard let self, !Task.isCancelled else { return }
+                self.timeoutConfigPending(token)
+            }
+            configPendingTimeout?.cancel()
+            configPendingTimeout = task
+            lock.unlock()
+        }
+    }
+
+    /// Sends an F2 config write. The read-back, not the write, is authoritative.
+    private func writeConfigLocked(_ config: UInt16, value: [UInt8]) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !stopped, ready else { throw RedmiListeningModeError.notOpen }
+        let frame = engine.writeConfig(config, value: value)
+        guard sendLocked(frame) else { throw RedmiListeningModeError.writeFailed(-1) }
+    }
+
+    /// Caller holds the lock. Completes the pending config read from an F3
+    /// response, unlocking around the continuation resume like the other handlers.
+    private func handleConfigResponseLocked(_ frame: RedmiBudsFrame) {
+        guard let pending = configPending,
+              frame.opcode == 0xF3,
+              frame.sequence == pending.sequence else { return }
+
+        if frame.status != 0 {
+            configPending = nil
+            let timeout = configPendingTimeout
+            configPendingTimeout = nil
+            lock.unlock()
+            timeout?.cancel()
+            pending.continuation.resume(
+                throwing: RedmiListeningModeError.configRejected(frame.status)
+            )
+            lock.lock()
+            return
+        }
+
+        guard let records = RedmiConfigRecords.parse(frame.payload),
+              let value = records[pending.config] else { return }
+        configPending = nil
+        let timeout = configPendingTimeout
+        configPendingTimeout = nil
+        lock.unlock()
+        timeout?.cancel()
+        pending.continuation.resume(returning: value)
+        lock.lock()
+    }
+
+    private func timeoutConfigPending(_ token: UInt64) {
+        lock.lock()
+        guard configPending?.token == token, let pending = configPending else {
+            lock.unlock()
+            return
+        }
+        configPending = nil
+        configPendingTimeout = nil
+        lock.unlock()
+        pending.continuation.resume(throwing: RedmiListeningModeError.timeout)
+    }
+
+    private func engineBattery() -> (left: Int?, right: Int?, case: Int?) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (
+            engine.state.left.map(Int.init),
+            engine.state.right.map(Int.init),
+            engine.state.caseBattery.map(Int.init)
+        )
+    }
+
     // MARK: - IOBluetoothRFCOMMChannelDelegate
 
     func rfcommChannelOpenComplete(_ rfcommChannel: IOBluetoothRFCOMMChannel!, status error: IOReturn) {
@@ -465,6 +646,7 @@ final class RedmiControlSession: NSObject, IOBluetoothRFCOMMChannelDelegate, @un
                 waiters.forEach { $0.resume() }
                 lock.lock()
             }
+            handleConfigResponseLocked(frame)
             evaluatePendingLocked()
         }
         lock.unlock()

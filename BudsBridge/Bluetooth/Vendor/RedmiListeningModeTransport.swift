@@ -78,6 +78,7 @@ enum RedmiListeningModeError: Error, Equatable {
     case notOpen
     case maxTransmissionUnitTooSmall
     case connectionClosedByDevice
+    case configRejected(UInt8)
     case timeout
 }
 
@@ -171,6 +172,18 @@ final class RedmiRFCOMMTransport: RedmiListeningModeTransporting, @unchecked Sen
     func setMode(_ mode: RedmiNoiseMode, address: String) async throws -> RedmiNoiseState {
         let session = try session(for: address)
         return try await session.setMode(mode)
+    }
+
+    /// Noise mode, EQ preset and battery from the persistent control session.
+    func snapshot(address: String) async throws -> RedmiSnapshot {
+        let session = try session(for: address)
+        return try await session.readSnapshot()
+    }
+
+    /// Writes an EQ preset and returns the preset read back from the device.
+    func setEqProfile(_ profile: UInt8, address: String) async throws -> UInt8 {
+        let session = try session(for: address)
+        return try await session.setEqProfile(profile)
     }
 
     func close(address: String) {

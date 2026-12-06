@@ -31,6 +31,14 @@ final class BluetoothListeningModeModel: ObservableObject {
     /// The preset an in-flight EQ write is heading for, keyed by address.
     @Published private(set) var edifierEqChanging: [String: EdifierEqMode] = [:]
 
+    /// The EQ / 情景模式 preset each Xiaomi / Redmi device reports.
+    @Published private(set) var redmiEq: [String: UInt8] = [:]
+    /// The preset an in-flight Redmi EQ write is heading for.
+    @Published private(set) var redmiEqChanging: [String: UInt8] = [:]
+
+    /// Reports per-earbud / case battery read from the Redmi control channel.
+    var onRedmiBattery: ((String, Int?, Int?, Int?) -> Void)?
+
     private enum VendorKind: Equatable {
         case huawei
         case redmi
@@ -108,6 +116,15 @@ final class BluetoothListeningModeModel: ObservableObject {
 
     func probeEdifierSetEq(_ mode: EdifierEqMode) async throws -> EdifierEqMode {
         try await edifierTransport.setEqMode(mode)
+    }
+
+    /// Debug probe: a full Xiaomi / Redmi snapshot without the UI.
+    func probeRedmi(address: String) async throws -> RedmiSnapshot {
+        try await redmiTransport.snapshot(address: address)
+    }
+
+    func probeRedmiSetEq(_ profile: UInt8, address: String) async throws -> UInt8 {
+        try await redmiTransport.setEqProfile(profile, address: address)
     }
 
     func presentation(forAddress address: String) -> BluetoothListeningModePresentation? {
@@ -188,6 +205,44 @@ final class BluetoothListeningModeModel: ObservableObject {
         }
     }
 
+    // MARK: - Xiaomi / Redmi EQ / 情景模式
+
+    func redmiEqMode(for device: BluetoothDevice) -> UInt8? {
+        redmiEq[device.normalizedAddress]
+    }
+
+    func redmiEqPending(for device: BluetoothDevice) -> UInt8? {
+        redmiEqChanging[device.normalizedAddress]
+    }
+
+    /// Writes an EQ preset for a Xiaomi / Redmi device and publishes the preset
+    /// the device reads back. Only one EQ write per device may be in flight.
+    func setRedmiEqProfile(_ profile: UInt8, for device: BluetoothDevice) {
+        let address = device.normalizedAddress
+        guard vendorKinds[address] == .redmi,
+              redmiEq[address] != profile,
+              redmiEqChanging[address] == nil else { return }
+
+        let previous = redmiEq[address]
+        redmiEqChanging[address] = profile
+        // A panel-open refresh may still be reading; drop its stale result.
+        refreshTasks[address]?.cancel()
+        refreshTasks[address] = nil
+        Task { [weak self, transport = self.redmiTransport] in
+            guard let self else { return }
+            do {
+                let confirmed = try await transport.setEqProfile(profile, address: address)
+                self.redmiEq[address] = confirmed
+                if confirmed != profile {
+                    self.presentations[address] = self.presentations[address]?.settledAfterFailure()
+                }
+            } catch {
+                self.redmiEq[address] = previous
+            }
+            self.redmiEqChanging[address] = nil
+        }
+    }
+
     // MARK: - Discovery
 
     func refresh(devices: [BluetoothDevice]) {
@@ -200,6 +255,8 @@ final class BluetoothListeningModeModel: ObservableObject {
             clearCooldown(for: address)
             edifierEq[address] = nil
             edifierEqChanging[address] = nil
+            redmiEq[address] = nil
+            redmiEqChanging[address] = nil
             if vendorKinds[address] == .edifier {
                 edifierTransport.close()
             }
@@ -275,6 +332,7 @@ final class BluetoothListeningModeModel: ObservableObject {
             guard !address.isEmpty else { continue }
             vendorKinds[address] = kind
             airPodsEndpoints[address] = nil
+            if kind == .redmi, redmiEqChanging[address] != nil { continue }
 
             // A write owns the presentation until its read-back settles, and a
             // read already in flight must not be stacked.
@@ -293,7 +351,7 @@ final class BluetoothListeningModeModel: ObservableObject {
                     self.lastVendorRead[address] = Date()
                 }
                 do {
-                    let state = try await self.readState(kind: kind, address: address)
+                    let state = try await self.readState(kind: kind, address: address, device: device)
                     guard !Task.isCancelled,
                           self.vendorKinds[address] != nil,
                           self.presentations[address]?.isChanging != true else { return }
@@ -310,6 +368,21 @@ final class BluetoothListeningModeModel: ObservableObject {
                             print("EDIFIER 情景模式：当前 \(eq.displayName)")
                             fflush(stdout)
                         }
+                    }
+                    if let eq = state.redmiEq {
+                        self.redmiEq[address] = eq
+                        if Self.verbose {
+                            print("REDMI 情景模式：当前 \(RedmiModelCatalog.presetNames[eq] ?? "\(eq)")")
+                            fflush(stdout)
+                        }
+                    }
+                    if let battery = state.redmiBattery {
+                        self.onRedmiBattery?(
+                            address,
+                            battery.left,
+                            battery.right,
+                            battery.caseLevel
+                        )
                     }
                     if Self.verbose {
                         print("降噪(\(kind))：\(address) 当前 \(state.selected?.displayName ?? "未知")"
@@ -340,9 +413,15 @@ final class BluetoothListeningModeModel: ObservableObject {
         let selected: BluetoothListeningMode?
         var battery: Int? = nil
         var eq: EdifierEqMode? = nil
+        var redmiEq: UInt8? = nil
+        var redmiBattery: (left: Int?, right: Int?, caseLevel: Int?)? = nil
     }
 
-    private func readState(kind: VendorKind, address: String) async throws -> VendorState {
+    private func readState(
+        kind: VendorKind,
+        address: String,
+        device: BluetoothDevice
+    ) async throws -> VendorState {
         switch kind {
         case .huawei:
             let state = try await huaweiTransport.state(address: address)
@@ -351,10 +430,25 @@ final class BluetoothListeningModeModel: ObservableObject {
                 selected: state.listeningMode
             )
         case .redmi:
-            let state = try await redmiTransport.state(address: address)
+            // A catalog model with an empty EQ list has no EQ feature; skip the
+            // config read so its refresh is not delayed by a timeout.
+            if RedmiModelCatalog.presets(for: device.name).isEmpty {
+                let state = try await redmiTransport.state(address: address)
+                return VendorState(
+                    modes: RedmiNoiseState.selectableListeningModes,
+                    selected: state.listeningMode
+                )
+            }
+            let snapshot = try await redmiTransport.snapshot(address: address)
             return VendorState(
                 modes: RedmiNoiseState.selectableListeningModes,
-                selected: state.listeningMode
+                selected: snapshot.mode.listeningMode,
+                redmiEq: snapshot.eqProfile,
+                redmiBattery: (
+                    left: snapshot.left,
+                    right: snapshot.right,
+                    caseLevel: snapshot.caseBattery
+                )
             )
         case .oppo:
             let state = try await oppoTransport.state(address: address)
@@ -388,12 +482,32 @@ final class BluetoothListeningModeModel: ObservableObject {
         }
     }
 
-    private func setAirPodsMode(_ mode: BluetoothListeningMode, address: String, endpointID: AudioDeviceID) {
+    /// 直接选择聆听模式（设备详情页的原生选择控件）。
+    ///
+    /// 与胶囊按钮的“再次点击当前模式 = 关闭”不同，直接选择只切换到目标模式；
+    /// 选择“关闭”是显式操作。
+    func setModeDirectly(_ mode: BluetoothListeningMode, forAddress address: String) {
+        let address = BluetoothBatteryReader.normalizedAddress(address)
+        if let endpointID = airPodsEndpoints[address] {
+            setAirPodsMode(mode, address: address, endpointID: endpointID, direct: true)
+        } else if let kind = vendorKinds[address] {
+            setVendorMode(mode, address: address, kind: kind, direct: true)
+        }
+    }
+
+    private func setAirPodsMode(
+        _ mode: BluetoothListeningMode,
+        address: String,
+        endpointID: AudioDeviceID,
+        direct: Bool = false
+    ) {
         guard var presentation = presentations[address],
-              presentation.availableModes.contains(mode),
               !presentation.isChanging else { return }
+        guard direct
+            ? (mode == .off || presentation.availableModes.contains(mode))
+            : presentation.availableModes.contains(mode) else { return }
         // Re-tapping the selected mode turns noise control off.
-        let target = presentation.requestedMode(forTapped: mode)
+        let target = direct ? mode : presentation.requestedMode(forTapped: mode)
         guard target != presentation.selectedMode else { return }
 
         presentation = presentation.changing(to: target)
@@ -417,11 +531,16 @@ final class BluetoothListeningModeModel: ObservableObject {
         }
     }
 
-    private func setVendorMode(_ mode: BluetoothListeningMode, address: String, kind: VendorKind) {
+    private func setVendorMode(
+        _ mode: BluetoothListeningMode,
+        address: String,
+        kind: VendorKind,
+        direct: Bool = false
+    ) {
         guard var presentation = presentations[address],
               presentation.availableModes.contains(mode),
               !presentation.isChanging else { return }
-        let target = presentation.requestedMode(forTapped: mode)
+        let target = direct ? mode : presentation.requestedMode(forTapped: mode)
         guard target != presentation.selectedMode else { return }
 
         // Edifier switches modes slowly; once a switch starts, none of its mode
@@ -513,6 +632,8 @@ final class BluetoothListeningModeModel: ObservableObject {
         cooldowns = [:]
         edifierEq = [:]
         edifierEqChanging = [:]
+        redmiEq = [:]
+        redmiEqChanging = [:]
         huaweiTransport.closeAll()
         edifierTransport.close()
     }

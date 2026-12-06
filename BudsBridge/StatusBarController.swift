@@ -15,7 +15,7 @@ final class StatusBarController: NSObject {
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
     private var cancellables = Set<AnyCancellable>()
-    private var debugWindow: NSWindow?
+    private var mainWindow: NSWindow?
     /// 面板打开期间监听外部点击，点面板外就关掉。
     private var clickMonitor: Any?
 
@@ -39,8 +39,8 @@ final class StatusBarController: NSObject {
         hosting.sizingOptions = [.preferredContentSize]
         popover.contentViewController = hosting
 
-        model.openDebugConsole = { [weak self] in
-            self?.openDebug()
+        model.openMainWindow = { [weak self] in
+            self?.openMainWindow()
         }
 
         model.objectWillChange
@@ -63,6 +63,12 @@ final class StatusBarController: NSObject {
         // 否则蓝牙正常但耳机不在附近时，用户既看不到状态也找不到退出/重连的入口。
         statusItem.isVisible = true
 
+        // 仅图标模式使用固定的正方形宽度，避免为标题预留空间。
+        let iconOnly = model.menuBarIconOnly
+        statusItem.length = iconOnly ? NSStatusItem.squareLength : NSStatusItem.variableLength
+        button.imagePosition = iconOnly ? .imageOnly : .imageLeading
+        button.imageHugsTitle = !iconOnly
+
         let needsAttention: Bool
         switch model.state {
         case .bluetoothOff, .unauthorized, .unsupported:
@@ -78,6 +84,8 @@ final class StatusBarController: NSObject {
             )
             button.image?.isTemplate = true
             button.attributedTitle = NSAttributedString(string: "")
+            button.toolTip = "蓝牙不可用"
+            statusItem.length = NSStatusItem.squareLength
             return
         }
 
@@ -90,14 +98,24 @@ final class StatusBarController: NSObject {
         )
         button.image?.isTemplate = true
 
+        let statusText = model.statusText.trimmingCharacters(in: .whitespacesAndNewlines)
+        button.toolTip = "\(model.deviceTitle) · \(statusText)"
+
+        if iconOnly {
+            button.attributedTitle = NSAttributedString(string: "")
+            return
+        }
+
         let color: NSColor = model.statusIsLow ? .systemRed : .labelColor
         button.attributedTitle = NSAttributedString(
-            string: " " + model.statusText,
+            string: statusText,
             attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular),
                 .foregroundColor: color,
             ]
         )
+        // 按实际内容收紧状态栏项，避免系统为标题预留过宽的尾部空白。
+        statusItem.length = max(24, ceil(button.fittingSize.width) + 10)
     }
 
     // MARK: - 面板开关
@@ -127,6 +145,9 @@ final class StatusBarController: NSObject {
         model.launchAtLoginNeedsApproval = LoginItem.requiresApproval
 
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        // NSPopover 会创建独立窗口，不会自动继承 NSApp.appearance；
+        // 手动同步，使「外观」设置对下拉面板同样生效。
+        popover.contentViewController?.view.window?.appearance = NSApp.appearance
 
         // 兜底关闭：.transient 在点击其它 App 的菜单栏项时不一定会自动收起。
         //
@@ -157,32 +178,61 @@ final class StatusBarController: NSObject {
         }
     }
 
-    // MARK: - 调试台
+    // MARK: - 主窗口
 
-    private func openDebug() {
+    /// 打开 SwiftUI 主窗口。窗口关闭后应用仍留在菜单栏。
+    private func openMainWindow() {
         closePanel()
 
-        if let win = debugWindow {
+        if let win = mainWindow {
+            win.deminiaturize(nil)
             win.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
 
-        let view = DebugConsoleView().environmentObject(model)
+        let view = MainShellView().environmentObject(model)
+        let hosting = NSHostingController(rootView: view)
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 460),
-            styleMask: [.titled, .closable, .resizable],
+            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
-        win.title = "BudsBridge 调试台"
-        win.contentView = NSHostingView(rootView: view)
+        win.title = "BudsBridge"
+        win.toolbarStyle = .unified
+        win.contentViewController = hosting
+        win.minSize = NSSize(width: 900, height: 620)
+        // 设置 contentViewController 时，AppKit 会把窗口收缩到 SwiftUI 内容的
+        // 适配尺寸，覆盖上面的 contentRect；这里显式恢复默认窗口大小。
+        win.setContentSize(NSSize(width: 1100, height: 760))
         win.center()
         win.isReleasedWhenClosed = false
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        debugWindow = win
+        mainWindow = win
+
+        if ProcessInfo.processInfo.environment["BUDSBRIDGE_VERBOSE"] == "1" {
+            print("主窗口已打开：\(win.frame) toolbar=\(win.toolbar != nil)")
+            fflush(stdout)
+        }
     }
+
+    /// 打开主窗口（供 AppDelegate 的 Dock 图标点击与菜单使用）。
+    func showMainWindow() {
+        openMainWindow()
+    }
+
+    /// 调试用：启动后打开主窗口，便于验证 SwiftUI 层级。
+    func openMainWindowForDebugging() {
+        openMainWindow()
+        if ProcessInfo.processInfo.environment["BUDSBRIDGE_VERBOSE"] == "1" {
+            print("主窗口已打开：\(mainWindow?.isVisible == true)")
+            fflush(stdout)
+        }
+    }
+
+    // MARK: - 调试台
 }
 
 // MARK: - NSPopoverDelegate
