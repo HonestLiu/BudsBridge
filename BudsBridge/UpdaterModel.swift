@@ -3,7 +3,7 @@ import Combine
 import Sparkle
 
 /// Sparkle 更新控制器。
-///
+/// 
 /// 更新源是 GitHub Releases 上的 `appcast.xml`（见 Info.plist 的 `SUFeedURL`，
 /// 固定指向 `releases/latest/download/appcast.xml`）。发布流程由
 /// `.github/workflows/release.yml` 使用 Sparkle 官方工具生成并签名 appcast。
