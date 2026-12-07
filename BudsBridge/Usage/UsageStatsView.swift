@@ -162,25 +162,24 @@ struct UsageDurationView: View {
 struct StatsCard<Content: View>: View {
     let title: String
     let subtitle: String?
+    let symbol: String?
     let content: Content
 
-    init(title: String, subtitle: String? = nil, @ViewBuilder content: () -> Content) {
+    init(
+        title: String,
+        subtitle: String? = nil,
+        symbol: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
         self.title = title
         self.subtitle = subtitle
+        self.symbol = symbol
         self.content = content()
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                }
-            }
+        VStack(alignment: .leading, spacing: 14) {
+            GlassSectionHeader(title, subtitle: subtitle, symbol: symbol)
             content
         }
         .padding(20)

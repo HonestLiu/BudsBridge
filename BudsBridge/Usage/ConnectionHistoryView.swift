@@ -52,7 +52,7 @@ struct ConnectionHistoryView: View {
     }
 
     private var eventsCard: some View {
-        StatsCard(title: "最近连接记录", subtitle: "连接、断开与连接失败") {
+        StatsCard(title: "最近连接记录", subtitle: "连接、断开与连接失败", symbol: "link") {
             TimelineView(.periodic(from: .now, by: 30)) { _ in
                 let events = usage.connectionEvents(limit: 80)
                 if events.isEmpty {
@@ -74,7 +74,7 @@ struct ConnectionHistoryView: View {
     }
 
     private var failuresCard: some View {
-        StatsCard(title: "连接失败记录", subtitle: "用户发起但未成功的连接尝试") {
+        StatsCard(title: "连接失败记录", subtitle: "用户发起但未成功的连接尝试", symbol: "exclamationmark.triangle") {
             if usage.failures.isEmpty {
                 Text("没有连接失败记录。")
                     .font(.system(size: 11.5))
@@ -101,7 +101,7 @@ struct ConnectionHistoryView: View {
     }
 
     private var switchesCard: some View {
-        StatsCard(title: "设备切换记录", subtitle: "从一副耳机切换到另一副") {
+        StatsCard(title: "设备切换记录", subtitle: "从一副耳机切换到另一副", symbol: "arrow.left.arrow.right") {
             let switches = usage.switchRecords(limit: 30)
             if switches.isEmpty {
                 Text("还没有设备切换记录。")

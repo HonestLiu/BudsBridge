@@ -66,7 +66,7 @@ struct UsageCalendarView: View {
     }
 
     private var monthCard: some View {
-        StatsCard(title: "每月热力图", subtitle: "点击左右箭头查看其他月份") {
+        StatsCard(title: "每月热力图", subtitle: "点击左右箭头查看其他月份", symbol: "calendar") {
             TimelineView(.periodic(from: .now, by: 60)) { context in
                 let (leading, days) = usage.monthlyCalendar(
                     month: monthAnchor,
@@ -133,7 +133,7 @@ struct UsageCalendarView: View {
     }
 
     private var weeklyHeatmapCard: some View {
-        StatsCard(title: "最近 12 周热力图", subtitle: "每列一周，每行星期") {
+        StatsCard(title: "最近 12 周热力图", subtitle: "每列一周，每行星期", symbol: "square.grid.3x3.fill") {
             TimelineView(.periodic(from: .now, by: 60)) { context in
                 let weeks = usage.weeklyHeatmap(weeks: 12, now: context.date)
                 VStack(alignment: .leading, spacing: 10) {

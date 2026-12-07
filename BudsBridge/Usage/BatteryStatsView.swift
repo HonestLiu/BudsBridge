@@ -24,7 +24,7 @@ struct BatteryStatsView: View {
     }
 
     private var drainCard: some View {
-        StatsCard(title: "耗电估算", subtitle: "最近 7 天平均，按代表通道估算") {
+        StatsCard(title: "耗电估算", subtitle: "最近 7 天平均，按代表通道估算", symbol: "bolt.fill") {
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 let estimates = history.drainEstimates(now: context.date)
                 if estimates.isEmpty {
@@ -43,7 +43,7 @@ struct BatteryStatsView: View {
     }
 
     private var cyclesCard: some View {
-        StatsCard(title: "满电到低电量记录", subtitle: "从 ≥95% 使用到 ≤20% 的完整区间") {
+        StatsCard(title: "满电到低电量记录", subtitle: "从 ≥95% 使用到 ≤20% 的完整区间", symbol: "battery.25percent") {
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 let cycles = history.cycles(now: context.date)
                 if cycles.isEmpty {
@@ -62,7 +62,7 @@ struct BatteryStatsView: View {
     }
 
     private var curveCard: some View {
-        StatsCard(title: "电池变化曲线", subtitle: "按设备查看电量随时间的变化") {
+        StatsCard(title: "电池变化曲线", subtitle: "按设备查看电量随时间的变化", symbol: "chart.xyaxis.line") {
             let options = history.deviceOptions()
             if options.isEmpty {
                 Text("还没有电量记录。")
@@ -135,7 +135,7 @@ struct BatteryStatsView: View {
     }
 
     private var changesCard: some View {
-        StatsCard(title: "电量变化历史", subtitle: "最近 90 天的离散变化点") {
+        StatsCard(title: "电量变化历史", subtitle: "最近 90 天的离散变化点", symbol: "clock.arrow.circlepath") {
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 let changes = history.recentChanges(limit: 40, now: context.date)
                 if changes.isEmpty {

@@ -93,6 +93,7 @@ struct GlassGroup<Content: View>: View {
 struct GlassSegmentedControl<Option: Hashable>: View {
     let options: [Option]
     let title: (Option) -> String
+    let icon: ((Option) -> String?)?
     var compact: Bool = false
 
     private let getSelection: () -> Option?
@@ -104,11 +105,13 @@ struct GlassSegmentedControl<Option: Hashable>: View {
         options: [Option],
         compact: Bool = false,
         title: @escaping (Option) -> String,
+        icon: ((Option) -> String?)? = nil,
         selection: Binding<Option>
     ) {
         self.options = options
         self.compact = compact
         self.title = title
+        self.icon = icon
         self.getSelection = { selection.wrappedValue }
         self.setSelection = { selection.wrappedValue = $0 }
     }
@@ -117,11 +120,13 @@ struct GlassSegmentedControl<Option: Hashable>: View {
         options: [Option],
         compact: Bool = false,
         title: @escaping (Option) -> String,
+        icon: ((Option) -> String?)? = nil,
         selection: Binding<Option?>
     ) {
         self.options = options
         self.compact = compact
         self.title = title
+        self.icon = icon
         self.getSelection = { selection.wrappedValue }
         self.setSelection = { selection.wrappedValue = $0 }
     }
@@ -147,18 +152,24 @@ struct GlassSegmentedControl<Option: Hashable>: View {
                 setSelection(option)
             }
         } label: {
-            Text(title(option))
-                .font(.system(
-                    size: compact ? 11 : 12,
-                    weight: isSelected ? .semibold : .medium
-                ))
-                .foregroundStyle(isSelected ? Color.white : Color.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .padding(.horizontal, compact ? 8 : 12)
-                .padding(.vertical, compact ? 4.5 : 6)
-                .frame(maxWidth: .infinity)
-                .background {
+            HStack(spacing: compact ? 3 : 4) {
+                if let symbol = icon?(option) {
+                    Image(systemName: symbol)
+                        .font(.system(size: compact ? 9.5 : 10.5, weight: .semibold))
+                }
+                Text(title(option))
+                    .font(.system(
+                        size: compact ? 11 : 12,
+                        weight: isSelected ? .semibold : .medium
+                    ))
+            }
+            .foregroundStyle(isSelected ? Color.white : Color.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .padding(.horizontal, compact ? 8 : 12)
+            .padding(.vertical, compact ? 4.5 : 6)
+            .frame(maxWidth: .infinity)
+            .background {
                     if isSelected {
                         Capsule(style: .continuous)
                             .fill(
@@ -265,20 +276,41 @@ struct GlassChoiceButtons<Option: Hashable>: View {
     }
 }
 
-/// 卡片内的标题行，可带副标题与右侧附加内容。
+/// 卡片内的标题行：可选图标、副标题与右侧附加内容。
 struct GlassSectionHeader<Trailing: View>: View {
     let title: String
     let subtitle: String?
+    let symbol: String?
+    let tint: Color
     let trailing: Trailing
 
-    init(_ title: String, subtitle: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+    init(
+        _ title: String,
+        subtitle: String? = nil,
+        symbol: String? = nil,
+        tint: Color = .accentColor,
+        @ViewBuilder trailing: () -> Trailing
+    ) {
         self.title = title
         self.subtitle = subtitle
+        self.symbol = symbol
+        self.tint = tint
         self.trailing = trailing()
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .center, spacing: 10) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 24, height: 24)
+                    .background(
+                        tint.opacity(0.12),
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    )
+            }
+
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 13, weight: .semibold))
@@ -288,6 +320,7 @@ struct GlassSectionHeader<Trailing: View>: View {
                         .foregroundStyle(.secondary)
                 }
             }
+
             Spacer(minLength: 8)
             trailing
         }
@@ -295,8 +328,67 @@ struct GlassSectionHeader<Trailing: View>: View {
 }
 
 extension GlassSectionHeader where Trailing == EmptyView {
+    init(
+        _ title: String,
+        subtitle: String? = nil,
+        symbol: String? = nil,
+        tint: Color = .accentColor
+    ) {
+        self.init(title, subtitle: subtitle, symbol: symbol, tint: tint) { EmptyView() }
+    }
+}
+
+/// 一级页面标题：大号圆体标题 + 可选副标题。
+struct PageHeader: View {
+    let title: String
+    let subtitle: String?
+
     init(_ title: String, subtitle: String? = nil) {
-        self.init(title, subtitle: subtitle) { EmptyView() }
+        self.title = title
+        self.subtitle = subtitle
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 26, weight: .bold, design: .rounded))
+            if let subtitle {
+                Text(subtitle)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// 状态圆点：连接中设备可带缓慢呼吸动画。
+struct StatusDot: View {
+    let color: Color
+    var size: CGFloat = 6
+    var pulsing: Bool = false
+
+    @State private var dimmed = false
+
+    var body: some View {
+        Circle()
+            .fill(color)
+            .frame(width: size, height: size)
+            .opacity(dimmed ? 0.4 : 1)
+            .onAppear(perform: updateAnimation)
+            .onChange(of: pulsing) { _, _ in updateAnimation() }
+            .accessibilityHidden(true)
+    }
+
+    private func updateAnimation() {
+        if pulsing {
+            withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
+                dimmed = true
+            }
+        } else {
+            withAnimation(.easeOut(duration: 0.2)) {
+                dimmed = false
+            }
+        }
     }
 }
 

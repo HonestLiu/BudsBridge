@@ -50,9 +50,11 @@ struct DeviceDetailPage: View {
                     .lineLimit(1)
 
                 HStack(spacing: 6) {
-                    Circle()
-                        .fill(statusColor)
-                        .frame(width: 7, height: 7)
+                    StatusDot(
+                        color: statusColor,
+                        size: 7,
+                        pulsing: device.isConnected
+                    )
                     Text(statusLabel)
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -152,7 +154,7 @@ struct DeviceDetailPage: View {
 
     private var batteryCard: some View {
         VStack(alignment: .leading, spacing: 16) {
-            GlassSectionHeader("电量", subtitle: batterySubtitle) {
+            GlassSectionHeader("电量", subtitle: batterySubtitle, symbol: "battery.75percent", tint: .green) {
                 if device.isConnected {
                     GlassBadge(text: "实时", symbol: "dot.radiowaves.left.and.right", tint: .green)
                 }
@@ -233,7 +235,7 @@ struct DeviceDetailPage: View {
 
     private var listeningCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            GlassSectionHeader("聆听模式", subtitle: listeningSubtitle) {
+            GlassSectionHeader("聆听模式", subtitle: listeningSubtitle, symbol: "ear.badge.waveform") {
                 HStack(spacing: 8) {
                     if let until = cooldownUntil, until > Date() {
                         CooldownBadge(until: until)
@@ -248,6 +250,7 @@ struct DeviceDetailPage: View {
                 GlassSegmentedControl(
                     options: listeningModes,
                     title: { $0.displayName },
+                    icon: { $0.symbolName },
                     selection: Binding<BluetoothListeningMode?>(
                         get: { presentation.selectedMode },
                         set: { newValue in
@@ -297,7 +300,7 @@ struct DeviceDetailPage: View {
 
     private var multiConnectCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            GlassSectionHeader("多连接设备", subtitle: "管理同时连接这副 vivo 耳机的设备") {
+            GlassSectionHeader("多连接设备", subtitle: "管理同时连接这副 vivo 耳机的设备", symbol: "laptopcomputer.and.iphone") {
                 if !model.canControlDevices, device.isConnected {
                     ProgressView().controlSize(.small)
                 }
@@ -338,7 +341,7 @@ struct DeviceDetailPage: View {
         let options = model.eqOptions(for: device)
         let pending = model.eqPending(for: device)
         return VStack(alignment: .leading, spacing: 14) {
-            GlassSectionHeader("音效", subtitle: "设备端 EQ / 情景模式") {
+            GlassSectionHeader("音效", subtitle: "设备端 EQ / 情景模式", symbol: "slider.horizontal.3") {
                 if pending != nil {
                     ProgressView().controlSize(.small)
                 }
@@ -376,7 +379,7 @@ struct DeviceDetailPage: View {
             let current = usage.activeUsage(forDeviceKey: key, now: context.date)
 
             VStack(alignment: .leading, spacing: 16) {
-                GlassSectionHeader("使用情况", subtitle: "连接后自动累计") {
+                GlassSectionHeader("使用情况", subtitle: "连接后自动累计", symbol: "clock") {
                     Button("查看全部统计") {
                         model.navigate(to: .statistics)
                     }
@@ -404,7 +407,7 @@ struct DeviceDetailPage: View {
 
     private var deviceInfoCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            GlassSectionHeader("设备信息") {
+            GlassSectionHeader("设备信息", symbol: "info.circle") {
                 HStack(spacing: 8) {
                     Text(device.id)
                         .font(.caption.monospaced())
@@ -705,6 +708,7 @@ private struct MultiConnectDeviceRow: View {
                 .fill(hovering ? Color.primary.opacity(0.04) : .clear)
         }
         .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovering)
         .help(isSelf ? "当前主机，不能断开" : device.macAddress)
     }
 

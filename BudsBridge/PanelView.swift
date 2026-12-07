@@ -57,11 +57,12 @@ struct PanelView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .lineLimit(1)
 
-                    Circle()
-                        .fill(model.primaryIsConnected
-                              ? Color.green
-                              : Color.secondary.opacity(0.4))
-                        .frame(width: 6, height: 6)
+                    StatusDot(
+                        color: model.primaryIsConnected
+                            ? .green
+                            : Color.secondary.opacity(0.4),
+                        pulsing: model.primaryIsConnected
+                    )
                 }
 
                 headerBattery
@@ -136,6 +137,7 @@ struct PanelView: View {
                 options: options,
                 compact: true,
                 title: { $0.displayName },
+                icon: { $0.symbolName },
                 selection: Binding<BluetoothListeningMode?>(
                     get: { modes.selectedMode },
                     set: { newValue in
@@ -389,13 +391,14 @@ struct BluetoothDeviceRow: View {
             Button(action: onToggle) {
                 toggleLabel
             }
-            .buttonStyle(.bordered)
+            .liquidButtonStyle()
             .controlSize(.mini)
             .disabled(action == .connecting || action == .disconnecting)
             .help(device.isConnected ? "断开 \(device.name)" : "连接 \(device.name)")
         }
         .opacity(device.isConnected ? 1 : 0.65)
         .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovering)
     }
 
     private var background: Color {

@@ -19,6 +19,15 @@ enum StatsPageTab: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
+    var symbolName: String {
+        switch self {
+        case .usage: return "chart.bar.xaxis"
+        case .battery: return "battery.50percent"
+        case .calendar: return "calendar"
+        case .connections: return "link"
+        }
+    }
+
     static var initialFromEnvironment: StatsPageTab {
         guard let raw = ProcessInfo.processInfo.environment["BUDSBRIDGE_STATS_TAB"] else {
             return .usage
@@ -55,32 +64,31 @@ struct StatisticsPageView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("使用统计")
-                    .font(.title2.weight(.semibold))
-                Text("了解耳机的使用习惯与连接情况")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 12) {
+            PageHeader("使用统计", subtitle: "了解耳机的使用习惯与连接情况")
 
             HStack(spacing: 14) {
-                GlassSegmentedControl(
-                    options: UsagePeriod.allCases,
-                    title: { $0.title },
-                    selection: $scope
-                )
-                .frame(maxWidth: 360)
+                if tab == .usage {
+                    GlassSegmentedControl(
+                        options: UsagePeriod.allCases,
+                        title: { $0.title },
+                        selection: $scope
+                    )
+                    .frame(maxWidth: 360)
+                    .transition(.opacity)
+                }
 
                 Spacer()
 
                 GlassSegmentedControl(
                     options: StatsPageTab.allCases,
                     title: { $0.title },
+                    icon: { $0.symbolName },
                     selection: $tab
                 )
-                .frame(maxWidth: 360)
+                .frame(maxWidth: 380)
             }
+            .animation(.snappy(duration: 0.25), value: tab)
         }
         .padding(24)
     }
@@ -140,11 +148,8 @@ private struct UsageOverviewView: View {
 
     private func trend(now: Date) -> some View {
         let trend = usage.dailyTrend(days: 7, now: now)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("使用趋势")
-                    .font(.headline)
-                Spacer()
+        return VStack(alignment: .leading, spacing: 12) {
+            GlassSectionHeader("使用趋势", symbol: "chart.bar.xaxis") {
                 Text("最近 7 天")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -167,10 +172,7 @@ private struct UsageOverviewView: View {
     private func comparison(now: Date) -> some View {
         let devices = usage.summary(for: scope, now: now).devices
         return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("设备使用情况")
-                    .font(.headline)
-                Spacer()
+            GlassSectionHeader("设备使用情况", symbol: "headphones") {
                 Text("范围：\(scope.title)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -193,11 +195,8 @@ private struct UsageOverviewView: View {
 
     private func connectionRecords(now: Date) -> some View {
         let records = usage.recentConnectionRecords(limit: 20, now: now)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("连接记录")
-                    .font(.headline)
-                Spacer()
+        return VStack(alignment: .leading, spacing: 12) {
+            GlassSectionHeader("连接记录", symbol: "clock.arrow.circlepath") {
                 Text("最近 \(records.count) 条")
                     .font(.caption)
                     .foregroundStyle(.secondary)

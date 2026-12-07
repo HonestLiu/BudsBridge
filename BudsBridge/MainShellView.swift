@@ -13,7 +13,20 @@ struct MainShellView: View {
         } detail: {
             MainDetailView()
                 .environmentObject(model)
-                .background(Color(nsColor: .windowBackgroundColor))
+                .background {
+                    ZStack {
+                        Color(nsColor: .windowBackgroundColor)
+                        LinearGradient(
+                            colors: [
+                                Color.accentColor.opacity(0.07),
+                                Color.accentColor.opacity(0.02),
+                                .clear,
+                            ],
+                            startPoint: .topTrailing,
+                            endPoint: .bottomLeading
+                        )
+                    }
+                }
         }
         .navigationSplitViewStyle(.balanced)
         .navigationTitle("BudsBridge")

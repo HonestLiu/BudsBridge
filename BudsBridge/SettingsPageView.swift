@@ -40,21 +40,15 @@ struct SettingsPageView: View {
     // MARK: - 头部
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("设置")
-                .font(.system(size: 26, weight: .bold, design: .rounded))
-            Text("个性 BudsBridge 的外观与统计行为")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-        }
-        .padding(.bottom, 2)
+        PageHeader("设置", subtitle: "个性 BudsBridge 的外观与统计行为")
+            .padding(.bottom, 2)
     }
 
     // MARK: - 通用
 
     private var generalCard: some View {
-        card("通用") {
-            Toggle(
+        card("通用", symbol: "gearshape") {
+            switchRow(
                 "在 Dock 中显示图标",
                 isOn: Binding(
                     get: { model.showInDock },
@@ -62,7 +56,7 @@ struct SettingsPageView: View {
                 )
             )
 
-            Toggle(
+            switchRow(
                 "启动时显示主窗口",
                 isOn: Binding(
                     get: { model.launchWithMainWindow },
@@ -70,7 +64,7 @@ struct SettingsPageView: View {
                 )
             )
 
-            Toggle(
+            switchRow(
                 "登录时启动",
                 isOn: Binding(
                     get: { model.launchAtLogin },
@@ -81,11 +75,14 @@ struct SettingsPageView: View {
                 caption("需要在系统设置 ▸ 通用 ▸ 登录项与扩展中批准。")
             }
 
-            Toggle("关闭窗口时保持菜单栏运行", isOn: .constant(true))
-                .disabled(true)
+            HStack(spacing: 8) {
+                Text("关闭窗口时保持菜单栏运行")
+                Spacer()
+                GlassBadge(text: "始终开启", symbol: "checkmark", tint: .green)
+            }
             caption("BudsBridge 是菜单栏应用，关闭主窗口后会继续在菜单栏运行。")
 
-            Toggle(
+            switchRow(
                 "开发者模式",
                 isOn: Binding(
                     get: { model.developerMode },
@@ -99,7 +96,7 @@ struct SettingsPageView: View {
     // MARK: - 外观
 
     private var appearanceCard: some View {
-        card("外观") {
+        card("外观", symbol: "paintbrush.pointed") {
             GlassSegmentedControl(
                 options: AppAppearance.allCases,
                 title: { $0.title },
@@ -110,7 +107,7 @@ struct SettingsPageView: View {
             )
             .frame(maxWidth: 360)
 
-            Toggle(
+            switchRow(
                 "菜单栏仅显示耳机图标",
                 isOn: Binding(
                     get: { model.menuBarIconOnly },
@@ -119,7 +116,7 @@ struct SettingsPageView: View {
             )
             caption("开启后隐藏电量文字，菜单栏占用宽度更小；鼠标悬停可查看设备与电量。")
 
-            Toggle(
+            switchRow(
                 "面板标题使用紧凑设备名",
                 isOn: Binding(
                     get: { model.compactDeviceName },
@@ -135,8 +132,8 @@ struct SettingsPageView: View {
     // MARK: - 统计
 
     private var statisticsCard: some View {
-        card("统计") {
-            Toggle(
+        card("统计", symbol: "chart.bar.xaxis") {
+            switchRow(
                 "自动记录使用时长",
                 isOn: Binding(
                     get: { model.autoRecordUsage },
@@ -145,7 +142,7 @@ struct SettingsPageView: View {
             )
             caption("关闭后会结束当前会话，并停止记录新的使用时长与电量。")
 
-            Toggle(
+            switchRow(
                 "保存历史记录",
                 isOn: Binding(
                     get: { model.saveUsageHistory },
@@ -165,7 +162,7 @@ struct SettingsPageView: View {
     // MARK: - 关于
 
     private var aboutCard: some View {
-        card("关于") {
+        card("关于", symbol: "info.circle") {
             LabeledContent("版本", value: versionText)
 
             HStack {
@@ -184,7 +181,7 @@ struct SettingsPageView: View {
                 .buttonStyle(.link)
             }
 
-            Toggle(
+            switchRow(
                 "自动检查更新",
                 isOn: Binding(
                     get: { model.updater.automaticallyChecksForUpdates },
@@ -211,11 +208,11 @@ struct SettingsPageView: View {
 
     private func card<Content: View>(
         _ title: String,
+        symbol: String,
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(title)
-                .font(.system(size: 13, weight: .semibold))
+            GlassSectionHeader(title, symbol: symbol)
             VStack(alignment: .leading, spacing: 12) {
                 content()
             }
@@ -223,6 +220,16 @@ struct SettingsPageView: View {
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassCard()
+    }
+
+    private func switchRow(_ title: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 12) {
+            Text(title)
+            Spacer(minLength: 16)
+            Toggle(title, isOn: isOn)
+                .toggleStyle(.switch)
+                .labelsHidden()
+        }
     }
 
     private func caption(_ text: String) -> some View {
