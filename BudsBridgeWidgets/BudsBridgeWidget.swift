@@ -21,16 +21,24 @@ struct BudsBridgeProvider: TimelineProvider {
         if context.isPreview {
             completion(.preview)
         } else {
-            completion(BudsBridgeEntry(date: .now, snapshot: WidgetSnapshotStore.read()))
+            completion(BudsBridgeEntry(
+                date: .now,
+                snapshot: WidgetSnapshotStore.read()?.expiringStaleLiveState()
+            ))
         }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<BudsBridgeEntry>) -> Void) {
-        let entry = BudsBridgeEntry(date: .now, snapshot: WidgetSnapshotStore.read())
+        // 主应用退出或崩溃时不会再刷新快照；把长时间未更新的「已连接」
+        // 状态按未连接处理，小组件不会一直显示上一个耳机的电量与模式。
+        let entry = BudsBridgeEntry(
+            date: .now,
+            snapshot: WidgetSnapshotStore.read()?.expiringStaleLiveState()
+        )
         // 应用在状态变化时会主动刷新时间线；这里的兜底刷新只负责让
-        // 快照文件里正在增长的聆听时长跟上。
-        let refresh = Calendar.current.date(byAdding: .minute, value: 15, to: .now)
-            ?? Date.now.addingTimeInterval(15 * 60)
+        // 快照文件里正在增长的聆听时长跟上，以及尽快收敛过期状态。
+        let refresh = Calendar.current.date(byAdding: .minute, value: 10, to: .now)
+            ?? Date.now.addingTimeInterval(10 * 60)
         completion(Timeline(entries: [entry], policy: .after(refresh)))
     }
 }

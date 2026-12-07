@@ -26,6 +26,41 @@ struct WidgetSnapshot: Codable, Equatable, Sendable {
     var usage: WidgetUsage
 }
 
+extension WidgetSnapshot {
+    /// 主应用每两分钟写一次心跳；超过这个时长仍标记为「已连接」的快照
+    /// 说明主应用已经退出或崩溃，不再可信。
+    static let liveStateMaxAge: TimeInterval = 20 * 60
+
+    /// 应用未运行时，把「实时状态」降级为未知：保留设备名与历史统计，
+    /// 但清空电量、聆听模式、连接标记与进行中的聆听时长，避免小组件
+    /// 一直显示上一个耳机的状态。
+    func neutralizingLiveState() -> WidgetSnapshot {
+        var copy = self
+        copy.isConnected = false
+        copy.channels = []
+        copy.listeningMode = nil
+        copy.devices = devices.map { device in
+            var device = device
+            device.isConnected = false
+            device.isPrimary = false
+            device.batteryText = nil
+            device.lowestLevel = nil
+            return device
+        }
+        copy.usage.activeSeconds = 0
+        return copy
+    }
+
+    /// 小组件读取时使用：已连接但长时间未刷新的快照按未连接处理。
+    func expiringStaleLiveState(now: Date = .now) -> WidgetSnapshot {
+        guard isConnected,
+              now.timeIntervalSince(updatedAt) > Self.liveStateMaxAge else {
+            return self
+        }
+        return neutralizingLiveState()
+    }
+}
+
 /// 单个电量通道。
 struct WidgetBatteryChannel: Codable, Equatable, Sendable, Identifiable {
     enum Kind: String, Codable, Sendable {
