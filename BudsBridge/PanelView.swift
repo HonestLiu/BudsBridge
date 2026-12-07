@@ -7,6 +7,7 @@ import SwiftUI
 /// 同一组玻璃胶囊按钮），下面是所有已配对的蓝牙耳机，可直接连接 / 断开或切换主设备。
 struct PanelView: View {
     @EnvironmentObject var model: AppModel
+    @State private var ancLevelDraft: Double?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -15,6 +16,7 @@ struct PanelView: View {
                 sectionDivider
                 modeSection(modes)
             }
+            ancStrengthSection
             if model.hasPrimaryEq, model.primaryModes != nil {
                 sectionDivider
                 eqSection
@@ -152,6 +154,46 @@ struct PanelView: View {
     }
 
     // MARK: - 情景模式 / EQ
+
+    /// 小米 / Redmi 主设备在降噪模式下显示强度滑杆。
+    @ViewBuilder
+    private var ancStrengthSection: some View {
+        if let primary = model.bluetooth.primaryDevice,
+           primary.isRedmiAudio,
+           let details = model.redmiDetails(for: primary),
+           details.mode == .cancellation,
+           details.configs[RedmiConfig.noiseLevel] != nil {
+            let maxLevel = model.redmiAncLevelMax(for: primary)
+            let level = min(Int(details.ancLevel ?? 5), maxLevel)
+            let pending = model.isRedmiConfigPending(RedmiConfig.noiseLevel, for: primary)
+
+            VStack(alignment: .leading, spacing: 8) {
+                sectionDivider
+                HStack(spacing: 4) {
+                    sectionLabel("降噪强度")
+                    Spacer()
+                    Text("\(Int((ancLevelDraft ?? Double(level)).rounded()))")
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                Slider(
+                    value: Binding(
+                        get: { ancLevelDraft ?? Double(level) },
+                        set: { ancLevelDraft = $0 }
+                    ),
+                    in: 0...Double(maxLevel),
+                    step: 1
+                ) { editing in
+                    guard !editing, let committed = ancLevelDraft else { return }
+                    ancLevelDraft = nil
+                    model.setRedmiAncLevel(UInt8(committed.rounded()), for: primary)
+                }
+                .controlSize(.small)
+                .disabled(pending)
+            }
+        }
+    }
 
     private var eqSection: some View {
         let options = model.primaryEqOptions

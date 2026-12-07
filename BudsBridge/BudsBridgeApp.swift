@@ -157,6 +157,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        if ProcessInfo.processInfo.environment["BUDSBRIDGE_REDMI_MOCK"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self else { return }
+                guard let device = self.model.bluetooth.devices.first(where: \.isRedmiAudio) else {
+                    print("REDMI 调试：设备列表中未找到 Redmi / Xiaomi")
+                    fflush(stdout)
+                    return
+                }
+                self.model.bluetooth.listeningModes.debugInjectRedmiSnapshot(for: device)
+                self.model.showRoute(.device(device.normalizedAddress))
+            }
+        }
+
         if ProcessInfo.processInfo.environment["BUDSBRIDGE_REDMI_PROBE"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) { [weak self] in
                 self?.model.debugProbeRedmi()

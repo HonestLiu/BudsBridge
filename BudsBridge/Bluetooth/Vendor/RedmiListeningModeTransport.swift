@@ -135,6 +135,9 @@ final class RedmiRFCOMMTransport: RedmiListeningModeTransporting, @unchecked Sen
     private let sessionFactory: @Sendable (any RedmiBluetoothDevice, String) -> RedmiControlSession
     private let lock = NSLock()
     private var sessions: [String: RedmiControlSession] = [:]
+    /// Fires when a persistent session sees a real state change (a push, or a
+    /// read that differed). Delivered on the IO thread; hop to the main actor.
+    var onRedmiStateChange: (@Sendable (String) -> Void)?
 
     init(
         resolveDevice: @escaping @Sendable (String) -> (any RedmiBluetoothDevice)?,
@@ -180,10 +183,47 @@ final class RedmiRFCOMMTransport: RedmiListeningModeTransporting, @unchecked Sen
         return try await session.readSnapshot()
     }
 
+    /// Noise mode plus every answered config record and run-info flag.
+    func snapshot(address: String, configs: [UInt16]) async throws -> RedmiSnapshot {
+        let session = try session(for: address)
+        return try await session.readSnapshot(configs: configs)
+    }
+
     /// Writes an EQ preset and returns the preset read back from the device.
     func setEqProfile(_ profile: UInt8, address: String) async throws -> UInt8 {
         let session = try session(for: address)
         return try await session.setEqProfile(profile)
+    }
+
+    /// Writes an RCSP config and returns the value the device reads back.
+    func setConfig(
+        _ config: UInt16,
+        value: [UInt8],
+        readBack: UInt16? = nil,
+        address: String
+    ) async throws -> [UInt8] {
+        let session = try session(for: address)
+        return try await session.setConfigValue(config, value: value, readBack: readBack)
+    }
+
+    /// Writes a vendor TLV (wear detect / hotword) and refreshes run info.
+    func setVendor(_ type: RedmiConfig.VendorType, value: UInt8, address: String) async throws -> RedmiRuntimeState {
+        let session = try session(for: address)
+        return try await session.setVendorValue(type, value: value)
+    }
+
+    /// Starts or stops the find-my-earbuds ring.
+    func find(_ ringing: Bool, address: String) async throws {
+        let session = try session(for: address)
+        try await session.find(ringing)
+    }
+
+    /// The live mode / flag / config state of a session, without a round trip.
+    func runtimeState(address: String) -> RedmiRuntimeState? {
+        lock.lock()
+        let session = sessions[address]
+        lock.unlock()
+        return session?.runtimeState()
     }
 
     func close(address: String) {
@@ -220,6 +260,9 @@ final class RedmiRFCOMMTransport: RedmiListeningModeTransporting, @unchecked Sen
             return existing
         }
         let session = sessionFactory(device, address)
+        session.onStateChange = { [weak self] in
+            self?.onRedmiStateChange?(address)
+        }
         sessions[address] = session
         lock.unlock()
         return session

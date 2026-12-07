@@ -193,8 +193,10 @@ final class StatusBarController: NSObject {
 
         let view = MainShellView().environmentObject(model)
         let hosting = NSHostingController(rootView: view)
+        let tall = ProcessInfo.processInfo.environment["BUDSBRIDGE_WINDOW_TALL"] == "1"
+        let height: CGFloat = tall ? 2600 : 760
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
+            contentRect: NSRect(x: 0, y: 0, width: 1100, height: height),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
@@ -205,12 +207,30 @@ final class StatusBarController: NSObject {
         win.minSize = NSSize(width: 900, height: 620)
         // 设置 contentViewController 时，AppKit 会把窗口收缩到 SwiftUI 内容的
         // 适配尺寸，覆盖上面的 contentRect；这里显式恢复默认窗口大小。
-        win.setContentSize(NSSize(width: 1100, height: 760))
-        win.center()
+        win.setContentSize(NSSize(width: 1100, height: height))
+        if tall, let screen = NSScreen.main {
+            win.setFrameTopLeftPoint(
+                NSPoint(x: screen.visibleFrame.minX + 180, y: screen.visibleFrame.maxY)
+            )
+        } else {
+            win.center()
+        }
         win.isReleasedWhenClosed = false
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         mainWindow = win
+
+        if let raw = ProcessInfo.processInfo.environment["BUDSBRIDGE_WINDOW_SCROLL"],
+           let offset = Double(raw) {
+            for delay in [0.8, 1.6] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak win] in
+                    guard let win,
+                          let scroll = Self.firstScrollView(in: win.contentView) else { return }
+                    scroll.contentView.scroll(to: NSPoint(x: 0, y: offset))
+                    scroll.reflectScrolledClipView(scroll.contentView)
+                }
+            }
+        }
 
         if ProcessInfo.processInfo.environment["BUDSBRIDGE_VERBOSE"] == "1" {
             print("主窗口已打开：\(win.frame) toolbar=\(win.toolbar != nil)")
@@ -233,6 +253,18 @@ final class StatusBarController: NSObject {
     }
 
     // MARK: - 调试台
+}
+
+extension StatusBarController {
+    /// 调试截图用：找到窗口里第一个 NSScrollView 以设置滚动位置。
+    fileprivate static func firstScrollView(in view: NSView?) -> NSScrollView? {
+        guard let view else { return nil }
+        if let scroll = view as? NSScrollView { return scroll }
+        for subview in view.subviews {
+            if let found = firstScrollView(in: subview) { return found }
+        }
+        return nil
+    }
 }
 
 // MARK: - NSPopoverDelegate

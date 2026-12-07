@@ -268,7 +268,8 @@ final class BluetoothDevicesModel: ObservableObject {
             guard let self else { return }
             do {
                 let snapshot = try await self.listeningModes.probeRedmi(
-                    address: device.normalizedAddress
+                    address: device.normalizedAddress,
+                    configs: RedmiModelCatalog.statusReadList(for: device.name)
                 )
                 let eqName = snapshot.eqProfile.flatMap { RedmiModelCatalog.presetNames[$0] }
                     ?? snapshot.eqProfile.map { "\($0)" }
@@ -277,6 +278,17 @@ final class BluetoothDevicesModel: ObservableObject {
                       + "左=\(snapshot.left.map(String.init) ?? "-") "
                       + "右=\(snapshot.right.map(String.init) ?? "-") "
                       + "仓=\(snapshot.caseBattery.map(String.init) ?? "-")")
+                let ids = snapshot.configs.keys.sorted()
+                    .map { String(format: "%04X", $0) }
+                    .joined(separator: ",")
+                let spatial = snapshot.spatialBits.map { String(format: "%02X", $0) } ?? "-"
+                print("REDMI 详情：配置项=[\(ids)] 佩戴检测=\(snapshot.wearDetect.map(String.init) ?? "-") "
+                      + "热词=\(snapshot.hotword.map(String.init) ?? "-") "
+                      + "固件=\(snapshot.firmware ?? "-") "
+                      + "ANC档=\(snapshot.ancLevel.map(String.init) ?? "-") "
+                      + "通透档=\(snapshot.transparencyLevel.map(String.init) ?? "-") "
+                      + "自适应降噪=\(snapshot.adaptiveAnc) 空间音频=\(spatial) "
+                      + "场景=\(snapshot.scene) 手势=\(snapshot.gestures.count)")
             } catch {
                 print("REDMI 探测失败：\(error)")
             }

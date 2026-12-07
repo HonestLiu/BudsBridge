@@ -324,6 +324,51 @@ final class AppModel: ObservableObject {
         setEqOption(id, for: primary)
     }
 
+    // MARK: - 小米 / Redmi 扩展控制
+
+    func redmiDetails(for device: BluetoothDevice) -> RedmiSnapshot? {
+        bluetooth.listeningModes.redmiDetails(for: device)
+    }
+
+    func isRedmiConfigPending(_ id: UInt16, for device: BluetoothDevice) -> Bool {
+        bluetooth.listeningModes.isRedmiConfigPending(id, for: device)
+    }
+
+    func isRedmiVendorPending(
+        _ type: RedmiConfig.VendorType,
+        for device: BluetoothDevice
+    ) -> Bool {
+        bluetooth.listeningModes.isRedmiVendorPending(type, for: device)
+    }
+
+    func isRedmiFinding(_ device: BluetoothDevice) -> Bool {
+        bluetooth.listeningModes.isRedmiFinding(device)
+    }
+
+    func setRedmiConfig(_ id: UInt16, value: [UInt8], for device: BluetoothDevice) {
+        bluetooth.listeningModes.setRedmiConfig(id, value: value, for: device)
+    }
+
+    func setRedmiAncLevel(_ level: UInt8, for device: BluetoothDevice) {
+        bluetooth.listeningModes.setRedmiAncLevel(level, for: device)
+    }
+
+    func setRedmiVendor(
+        _ type: RedmiConfig.VendorType,
+        value: UInt8,
+        for device: BluetoothDevice
+    ) {
+        bluetooth.listeningModes.setRedmiVendor(type, value: value, for: device)
+    }
+
+    func toggleRedmiFind(for device: BluetoothDevice) {
+        bluetooth.listeningModes.toggleRedmiFind(for: device)
+    }
+
+    func redmiAncLevelMax(for device: BluetoothDevice) -> Int {
+        RedmiModelCatalog.ancLevelMax(for: device.name)
+    }
+
     // MARK: - 状态栏展示
 
     /// 菜单栏文字：优先主设备的左右电量，形式如 `L84 R93`。

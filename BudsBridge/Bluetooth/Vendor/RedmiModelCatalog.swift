@@ -84,4 +84,24 @@ enum RedmiModelCatalog {
             return RedmiEqPreset(id: id, name: name)
         }
     }
+
+    /// The config ids a status refresh asks for. Low latency is only probed on
+    /// models whose catalog entry declares it, so other devices are never sent
+    /// an id they may reject.
+    static func statusReadList(for deviceName: String?) -> [UInt16] {
+        var ids = RedmiConfig.statusReadList
+        if model(matching: deviceName)?.supportsLatency == true {
+            ids.append(RedmiConfig.latency)
+        }
+        return ids
+    }
+
+    /// Upper bound of the ANC depth slider. Newer Xiaomi buds expose a 0~19
+    /// continuous depth gear (measured on Buds 5 Pro); older models use a short
+    /// preset list and get a 0~5 slider.
+    static func ancLevelMax(for deviceName: String?) -> Int {
+        guard let deviceName else { return 5 }
+        let key = normalized(deviceName)
+        return key.contains("xiaomi buds 5 pro") ? 19 : 5
+    }
 }
