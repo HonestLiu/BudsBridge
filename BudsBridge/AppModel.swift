@@ -119,6 +119,9 @@ final class AppModel: ObservableObject {
     /// Sparkle 自动更新。默认从 GitHub Releases 的 appcast 检查。
     let updater = UpdaterModel()
 
+    /// 小组件数据桥：汇总当前状态写入共享快照。
+    private(set) var widgetBridge: WidgetBridge?
+
     private var session: EarbudSession?
     private var refreshTimer: Timer?
     private var reconnectTimer: Timer?
@@ -150,6 +153,8 @@ final class AppModel: ObservableObject {
         // 下拉面板的内容视图只有用户点开时才创建，那样不点开就永远不连接，
         // 状态栏也就一直是「—」。
         start()
+
+        widgetBridge = WidgetBridge(model: self)
     }
 
     private static let timeFormatter: DateFormatter = {
@@ -740,6 +745,7 @@ final class AppModel: ObservableObject {
 
     /// 断开蓝牙并停掉定时器。退出前调用，避免留下悬挂的 CoreBluetooth 会话。
     func shutdown() {
+        widgetBridge?.flush()
         stopRefreshTimer()
         session?.stop()
         bluetooth.shutdown()

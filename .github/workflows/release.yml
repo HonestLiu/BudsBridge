@@ -4,6 +4,12 @@ name: Build and Release
 #  1. 手动触发（workflow_dispatch）：输入版本号，工作流会创建 Tag 并发布 Release
 #  2. 推送 Tag（push tags v*）：跳过创建 Tag，直接编译并发布 Release
 #  注：工作流内用 GITHUB_TOKEN 推送的 Tag 不会再次触发本工作流，不会造成循环运行。
+#
+# Release 说明（可选）：
+#  - 手动触发：在 notes 输入框填写说明（Markdown）；默认还会附加自动生成的
+#    变更列表，可用 include_generated_notes 关闭。
+#  - Tag 推送：在仓库放 release-notes/<tag>.md（如 release-notes/v1.0.4.md）。
+#  - 两者都没有：与之前一样，由 gh --generate-notes 自动生成。
 on:
   workflow_dispatch:
     inputs:
@@ -11,6 +17,16 @@ on:
         description: "版本号（如 1.0.1 或 v1.0.1）"
         required: true
         type: string
+      notes:
+        description: "Release 说明（可选，支持 Markdown；留空则自动生成）"
+        required: false
+        type: string
+        default: ""
+      include_generated_notes:
+        description: "在自定义说明后附加自动生成的变更列表"
+        required: false
+        type: boolean
+        default: true
   push:
     tags:
       - "v*"
@@ -188,11 +204,58 @@ jobs:
           test -s dist/appcast.xml
           cat dist/appcast.xml
 
+      # ---- 准备 Release 说明 ----
+      # 优先使用手动触发时填写的 notes，其次使用仓库内 release-notes/<tag>.md；
+      # 都没有则留空，发布时走 --generate-notes 自动生成。
+      - name: Prepare release notes
+        env:
+          INPUT_NOTES: ${{ inputs.notes }}
+          # 手动触发时是 'true'/'false'；Tag 推送时为空，脚本内按默认 true 处理
+          INPUT_INCLUDE_GENERATED: ${{ inputs.include_generated_notes }}
+        run: |
+          set -euo pipefail
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          if [ -n "${INPUT_NOTES:-}" ]; then
+            printf '%s\n' "$INPUT_NOTES" > "$NOTES"
+          elif [ -f "release-notes/${TAG}.md" ]; then
+            cp "release-notes/${TAG}.md" "$NOTES"
+          else
+            echo "::notice::未提供自定义 Release 说明，将自动生成。"
+            exit 0
+          fi
+
+          # 默认在自定义说明后附加自动生成的变更列表。
+          # 此时 Tag 一定已存在（dispatch 流程先建 Tag，push 流程本身就是 Tag）。
+          # 输入为空（Tag 推送）或未勾选时按 true 处理，只有明确 false 才跳过。
+          INCLUDE_GENERATED="${INPUT_INCLUDE_GENERATED:-true}"
+          if [ "$INCLUDE_GENERATED" = "true" ]; then
+            CHANGES="$(gh api --method POST \
+              "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+              -f tag_name="$TAG" --jq '.body' 2>/dev/null || true)"
+            if [ -n "$CHANGES" ]; then
+              printf '\n\n---\n\n%s\n' "$CHANGES" >> "$NOTES"
+            else
+              echo "::warning::自动生成变更列表失败，仅使用自定义说明。"
+            fi
+          fi
+
+          echo "NOTES_FILE=$NOTES" >> "$GITHUB_ENV"
+          echo "::notice::使用自定义 Release 说明（$(wc -l < "$NOTES" | tr -d ' ') 行）"
+          cat "$NOTES"
+
       # ---- 发布到 GitHub Release ----
       - name: Create GitHub Release
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
+            # 重跑工作流时同步更新已发布 Release 的说明
+            if [ -n "${NOTES_FILE:-}" ]; then
+              gh release edit "$TAG" --notes-file "$NOTES_FILE"
+            fi
+          elif [ -n "${NOTES_FILE:-}" ]; then
+            gh release create "$TAG" dist/* \
+              --title "BudsBridge $TAG" \
+              --notes-file "$NOTES_FILE"
           else
             gh release create "$TAG" dist/* \
               --title "BudsBridge $TAG" \
